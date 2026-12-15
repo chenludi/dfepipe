@@ -2,6 +2,13 @@
 # The whole pipeline, submitted in one go: bed files in, DFE table out.
 #
 #   bash scripts/chains/run_all.sh <bed> [bed...]
+#   INPUT_MODE=sfs bash scripts/chains/run_all.sh <name> [name...]
+#
+# With INPUT_MODE=sfs the arguments are dataset names from INPUT_TABLE, and
+# prep, sfs and concat are replaced by one `input` step (scripts/input/
+# run_input.sh) that takes the ready-made spectra in; FROM accepts `input`
+# instead of prep and sfs. Everything from demo onward is the same chain.
+# docs/INPUT_SFS.md.
 #
 #   DRY_RUN=1   print what would be submitted and exit, submitting nothing
 #   FROM=<stage>  start at that stage, holding on nothing. One of
@@ -66,7 +73,8 @@ source "${REPO_DIR}/config/env.sh"
 [[ "${DRY_RUN:-0}" == "1" ]] || ensure_scheduler
 
 : "${OUT:?OUT not set}"
-: "${PREP_RUN:?PREP_RUN not set}"
+: "${INPUT_MODE:?INPUT_MODE not set}"
+[[ "$INPUT_MODE" == "sfs" ]] || : "${PREP_RUN:?PREP_RUN not set}"
 : "${FS_RUN:?FS_RUN not set}"
 : "${DEMO_RUN:?DEMO_RUN not set}"
 : "${DEMO_MODEL:?DEMO_MODEL not set}"
@@ -84,28 +92,41 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-# Resolved while the caller's $PWD still means something: the jobs run elsewhere.
 beds=()
-for bed in "$@"; do
-  [[ -f "$bed" ]] || { echo "run_all: no such bed: ${bed}" >&2; exit 1; }
-  beds+=("$(cd "$(dirname "$bed")" && pwd)/$(basename "$bed")")
-done
+if [[ "$INPUT_MODE" == "sfs" ]]; then
+  # Dataset names, not files. The input step checks them against INPUT_TABLE;
+  # a name it cannot find fails that step, and the demo gate stops the rest.
+  : "${INPUT_TABLE:?INPUT_TABLE not set: the table of spectra to take in}"
+  [[ -s "$INPUT_TABLE" ]] || { echo "run_all: no INPUT_TABLE: ${INPUT_TABLE}" >&2; exit 1; }
+  for name in "$@"; do
+    awk -F'\t' -v n="$name" 'NR > 1 && $1 == n {f = 1} END {exit !f}' "$INPUT_TABLE" || {
+      echo "run_all: '${name}' is not a name in ${INPUT_TABLE}" >&2; exit 1; }
+    beds+=("$name")
+  done
+  STAGES=(input demo cache dfe summary)
+else
+  # Resolved while the caller's $PWD still means something: the jobs run elsewhere.
+  for bed in "$@"; do
+    [[ -f "$bed" ]] || { echo "run_all: no such bed: ${bed}" >&2; exit 1; }
+    beds+=("$(cd "$(dirname "$bed")" && pwd)/$(basename "$bed")")
+  done
 
-# Preflight the input before a single job is submitted. A bed named `1` instead
-# of `chr1` would otherwise pass prep, produce nothing in all 22 sfs tasks, and
-# surface as "cannot concatenate" an hour later. FAIL blocks; WARN is printed and
-# the chain goes on, because every warning it raises is a judgement for the user.
-if ! python3 "${REPO_DIR}/scripts/checks/check_bed.py" \
-       --chroms "$CHROMS" --ctrl-flank "$CTRL_FLANK" \
-       --mask-bed "${MASK_BED:-}" "${beds[@]}"; then
-  echo "run_all: the input bed did not pass preflight; nothing was submitted." >&2
-  echo "      Fix the bed, or set FORCE=1 to submit anyway." >&2
-  [[ "${FORCE:-0}" == "1" ]] || exit 1
-  echo "run_all: FORCE=1 - submitting despite the preflight failure" >&2
+  # Preflight the input before a single job is submitted. A bed named `1` instead
+  # of `chr1` would otherwise pass prep, produce nothing in all 22 sfs tasks, and
+  # surface as "cannot concatenate" an hour later. FAIL blocks; WARN is printed and
+  # the chain goes on, because every warning it raises is a judgement for the user.
+  if ! python3 "${REPO_DIR}/scripts/checks/check_bed.py" \
+         --chroms "$CHROMS" --ctrl-flank "$CTRL_FLANK" \
+         --mask-bed "${MASK_BED:-}" "${beds[@]}"; then
+    echo "run_all: the input bed did not pass preflight; nothing was submitted." >&2
+    echo "      Fix the bed, or set FORCE=1 to submit anyway." >&2
+    [[ "${FORCE:-0}" == "1" ]] || exit 1
+    echo "run_all: FORCE=1 - submitting despite the preflight failure" >&2
+  fi
+  STAGES=(prep sfs demo cache dfe summary)
 fi
 
-STAGES=(prep sfs demo cache dfe summary)
-from="${FROM:-prep}"
+from="${FROM:-${STAGES[0]}}"
 printf '%s\n' "${STAGES[@]}" | grep -qx "$from" || {
   echo "run_all: FROM=${from} is not one of: ${STAGES[*]}" >&2; exit 2; }
 
@@ -126,6 +147,13 @@ log_dir="${OUT}/chains/${SUMMARY_RUN}"
 # The check files each stage writes, which the next one gates on.
 chk_prep="${OUT}/prep/check_prep.${PREP_RUN}.tsv"
 chk_sfs="${OUT}/sfs/check_sfs.${FS_RUN}.tsv"
+chk_input="${OUT}/input/check_input.${FS_RUN}.tsv"
+# What demo gates on: the sfs check, or the input check in sfs mode.
+if [[ "$INPUT_MODE" == "sfs" ]]; then
+  chk_spectra="$chk_input"; spectra_stage=input
+else
+  chk_spectra="$chk_sfs"; spectra_stage=sfs
+fi
 chk_demo="${OUT}/demo/check_demo.${FS_RUN}-${DEMO_MODEL}-${DEMO_RUN}.tsv"
 # cache writes one per bed, inside that bed's cache directory.
 chk_cache=()
@@ -147,6 +175,7 @@ step() {
   env="${env},FS_RUN=${FS_RUN},DEMO_RUN=${DEMO_RUN},DEMO_MODEL=${DEMO_MODEL}"
   env="${env},CACHE_RUN=${CACHE_RUN},CACHE_MARKER=${CACHE_MARKER}"
   env="${env},DFE_RUN=${DFE_RUN},SUMMARY_RUN=${SUMMARY_RUN}"
+  env="${env},INPUT_MODE=${INPUT_MODE},INPUT_TABLE=${INPUT_TABLE}"
   [[ -n "$gates" ]] && env="${env},GATE_FILES=${gates},GATE_STAGE=${gstage}"
   [[ -n "${FORCE:-}" ]] && env="${env},FORCE=${FORCE}"
   [[ -n "${SKIP_GATE:-}" ]] && env="${env},SKIP_GATE=${SKIP_GATE}"
@@ -186,7 +215,7 @@ array() {
 # boundary sits wherever a submit script needs the previous stage's output.
 next_phase_from() {
   case "$from" in
-    prep|sfs|demo) echo cache ;;
+    prep|sfs|input|demo) echo cache ;;
     cache)         echo dfe ;;
     *)             echo "" ;;
   esac
@@ -201,6 +230,7 @@ launch_next() {
   env="${env},FS_RUN=${FS_RUN},DEMO_RUN=${DEMO_RUN},DEMO_MODEL=${DEMO_MODEL}"
   env="${env},CACHE_RUN=${CACHE_RUN},CACHE_MARKER=${CACHE_MARKER}"
   env="${env},DFE_RUN=${DFE_RUN},SUMMARY_RUN=${SUMMARY_RUN},FROM=${nextfrom}"
+  env="${env},INPUT_MODE=${INPUT_MODE},INPUT_TABLE=${INPUT_TABLE}"
   env="${env},PDFS=${PDFS},PACKNUMBER=${PACKNUMBER},DFE_TIMEOUT=${DFE_TIMEOUT}"
   env="${env},SGE_DFE_RT=${SGE_DFE_RT}"
   [[ -n "${FORCE:-}" ]] && env="${env},FORCE=${FORCE}"
@@ -252,10 +282,18 @@ if want sfs; then
   jid="$jid_concat"
 fi
 
+if want input; then
+  # One job: copy the spectra in and check them. Nothing upstream to gate on.
+  jid_input="$(bare "$(step input "" "" "" \
+                        scripts/input/run_input.sh "${beds[@]}")")"
+  say input "$jid_input"
+  jid="$jid_input"
+fi
+
 if want demo; then
-  jid_demo="$(bare "$(array demo "$jid" "$chk_sfs" sfs "${beds[@]}")")"
+  jid_demo="$(bare "$(array demo "$jid" "$chk_spectra" "$spectra_stage" "${beds[@]}")")"
   say demo "$jid_demo"
-  jid_bestdemo="$(bare "$(step bestdemo "$jid_demo" "$chk_sfs" sfs \
+  jid_bestdemo="$(bare "$(step bestdemo "$jid_demo" "$chk_spectra" "$spectra_stage" \
                          scripts/demo/run_bestdemo.sh "${beds[@]}")")"
   say bestdemo "$jid_bestdemo"
   jid="$jid_bestdemo"

@@ -26,4 +26,7 @@ Claims in this package that still need a source quoted here:
   wanted, it needs per-build chromosome lengths from the assembly reports, quoted
   here.
 
-Nothing here yet, which is why the list above exists.
+Quoted here:
+
+- `dadi_gamma.md`: gamma = 2·Nref·s and h = 0.5, from dadi 2.3.3's source. Used
+  by the conversion to s in `run_bestdfe.sh` and `scripts/summary/scale_s.py`.

@@ -70,6 +70,7 @@ vanishing and reappearing an hour later is normal.
 |---|---|
 | `AGENTS.md` | the front door, and the full briefing: what to settle before spending cluster time, the configuration in three tiers, how to read each check, what to do when a run stops |
 | `docs/PIPELINE.md` | per-stage detail: what each stage reads and writes, what every threshold means and why it is the number it is |
+| `docs/INPUT_SFS.md` | starting from spectra you made yourself (`INPUT_MODE=sfs`), e.g. synonymous and missense: the DFE in gamma, converted to s afterwards for any mutation rate |
 | `examples/encode_els/` | one worked run on ENCODE enhancer-like signatures, with the expected outputs and what it cost |
 | `docs/io_schematic.pdf` | the picture above; `docs/pipeline_schematic.pdf` draws the same pipeline as jobs |
 | `todo/README.md` | known-unfinished work, and the open questions |

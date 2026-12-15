@@ -53,6 +53,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="${REPO_DIR:-$(dirname "$(dirname "$here")")}"
 # shellcheck source=../../config/pipeline.conf
 source "${REPO_DIR}/config/pipeline.conf"
+# shellcheck source=../input/inputs.sh
+source "${REPO_DIR}/scripts/input/inputs.sh"
 # shellcheck source=../../config/env.sh
 source "${REPO_DIR}/config/env.sh"
 
@@ -88,15 +90,20 @@ tmp="$(mktemp -d "${d}/.summary.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 python3 - "$tmp" "$OUT" "$FS_RUN" "$DEMO_RUN" "$CACHE_RUN" "$CACHE_MARKER" \
-         "$DFE_RUN" "$CTRL_TAG" "$PDFS" "$ROULETTE_SCALE" "$DFE_BINS" "$@" <<'PY'
+         "$DFE_RUN" "$CTRL_TAG" "$PDFS" "$ROULETTE_SCALE" "$(dfepipe_bins)" \
+         "$INPUT_MODE" "$@" <<'PY'
 import csv
 import glob
 import os
 import sys
 
 (tmpdir, out, fs_run, demo_run, cache_run, cache_marker, dfe_run, ctrl_tag,
- pdfs_arg, roulette_arg, bins_arg) = sys.argv[1:12]
-beds = sys.argv[12:]
+ pdfs_arg, roulette_arg, bins_arg, input_mode) = sys.argv[1:13]
+beds = sys.argv[13:]
+# INPUT_MODE=sfs: rows keyed by dataset name, bins in |gamma|, no mutation
+# table (u, l, ul are NA by design), and the input ratio as its own column.
+sfs_mode = input_mode == "sfs"
+bins_unit = "gamma" if sfs_mode else "s"
 pdfs = pdfs_arg.split()
 roulette_scale = float(roulette_arg)
 
@@ -117,7 +124,7 @@ PDF_PARAMS = {
 # The bin labels, formatted exactly as run_bestdfe.sh:420 does - the edges go
 # through float() first, so "0" becomes "0.0" and "inf" stays "inf".
 edges = [float(b) for b in bins_arg.split()]
-BIN_LABELS = ["%s <= |s| < %s" % (edges[j], edges[j + 1])
+BIN_LABELS = ["%s <= |%s| < %s" % (edges[j], bins_unit, edges[j + 1])
               for j in range(len(edges) - 1)]
 
 
@@ -233,14 +240,30 @@ for pdf in fit_pdfs:
 # `Unnamed: 11`/`Unnamed: 28` are pandas index artifacts that
 # record_251012_simu_biascorrect.py:175 drops again anyway.
 columns += ["File", "u", "l", "l_inputbed", "ul"]
+if sfs_mode:
+    columns.append("ratio")
+
+
+def read_input_ratio(base):
+    """The ratio the input stage recorded, or None."""
+    path = os.path.join(out, "input", base, fs_run, "inputs.txt")
+    try:
+        with open(path) as fh:
+            for line in fh:
+                key, _, value = line.rstrip("\n").partition("\t")
+                if key == "ratio":
+                    return value
+    except OSError:
+        pass
+    return None
 
 rows = []
 for bed in beds:
     base = os.path.basename(bed)
     if base.endswith(".bed"):
         base = base[:-4]
-    outputbase = short_base(base)
-    fsbase = "%s.chrs_1t22" % outputbase
+    outputbase = base if sfs_mode else short_base(base)
+    fsbase = base if sfs_mode else "%s.chrs_1t22" % outputbase
 
     row = {"outputbase": outputbase}
 
@@ -268,6 +291,12 @@ for bed in beds:
             for label, value in bins.items():
                 row["%s_%s%s" % (pdf, BIN_PREFIX, label)] = value
 
+    if sfs_mode:
+        row.update({"File": None, "u": None, "l": None, "l_inputbed": None,
+                    "ul": None, "ratio": read_input_ratio(base)})
+        rows.append(row)
+        continue
+
     fsmut = os.path.join(out, "sfs", base, fs_run,
                          "fsmut.has_qui.%s.tab" % fsbase)
     ul = read_ul(fsmut) if os.path.exists(fsmut) else None
@@ -288,7 +317,8 @@ for bed in beds:
 for r in rows:
     for key in r:
         if key not in columns and key not in ("outputbase", "ll_neu", "File",
-                                              "u", "l", "l_inputbed", "ul"):
+                                              "u", "l", "l_inputbed", "ul",
+                                              "ratio"):
             die("%s is not a known column. If run_bestdfe.sh now writes it, add "
                 "it to PDF_PARAMS in this script." % key)
 
@@ -314,7 +344,8 @@ echo "summary: wrote ${out_tab}"
 # Diagnostic only: a bug in the check must never discard finished output, so its
 # failure warns and the stage's own exit status is left alone.
 if ! python3 "${REPO_DIR}/scripts/checks/check_summary.py" \
-       --out "${OUT}/summary" --run "${SUMMARY_RUN}" --pdfs "$PDFS" "$@"; then
+       --out "${OUT}/summary" --run "${SUMMARY_RUN}" --pdfs "$PDFS" \
+       --input-mode "$INPUT_MODE" "$@"; then
   echo "WARNING: check_summary.py failed; the table above is unaffected." >&2
 fi
 exit 0

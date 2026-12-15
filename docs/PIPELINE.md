@@ -16,6 +16,10 @@ covers how to run the whole thing — read that first.
 Six stages. Each writes into a directory named by its own run key, so a run can
 never overwrite another, and each ends with a check file.
 
+With `INPUT_MODE=sfs`, prep and sfs are replaced by a single `input` stage that
+takes in spectra made elsewhere, and the DFE is reported in gamma rather than s.
+That route has its own page, `INPUT_SFS.md`; everything below is the bed route.
+
 ```
 prep     bed            -> the analysable bases of that bed
 sfs      prep bed, VCF  -> per-chromosome spectra for target and control

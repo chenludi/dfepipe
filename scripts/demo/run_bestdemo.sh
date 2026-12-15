@@ -49,6 +49,8 @@ REPO_DIR="${REPO_DIR:-$(dirname "$(dirname "$here")")}"
 source "${REPO_DIR}/config/pipeline.conf"
 # shellcheck source=../../config/env.sh
 source "${REPO_DIR}/config/env.sh"
+# shellcheck source=../input/inputs.sh
+source "${REPO_DIR}/scripts/input/inputs.sh"
 
 : "${OUT:?OUT not set}"
 : "${FS_RUN:?FS_RUN not set}"
@@ -85,21 +87,19 @@ activate_conda
 
 failed=0
 for bed in "$@"; do
-  base="$(basename "$bed" .bed)"
-  # The spectrum and mutation table names, as run_concat.sh builds them.
-  shortbase="s.nc_exHET_noq.${base}"
-  shortbase="${shortbase/s.nc_/}"
-  shortbase="${shortbase/nc_/}"
-  fsbase="quiecent_ctrl.${shortbase}_${CTRL_TAG}.chrs_1t22"
-  sfs_dir="${OUT}/sfs/${base}/${FS_RUN}"
-  data_fs="${sfs_dir}/${fsbase}.fs"
-  mutfile="${sfs_dir}/fsmut.${fsbase}.tab"
+  # The neutral spectrum and, in bed mode, its mutation table. sfs mode has no
+  # mutation table: Na is written as NA and the DFE is reported in gamma.
+  dfepipe_inputs "$bed"
+  base="$IN_BASE"
+  data_fs="$IN_NEU_FS"
+  mutfile="$IN_NEU_MUT"
   d="${OUT}/demo/${base}/${FS_RUN}-${DEMO_MODEL}-${DEMO_RUN}"
 
-  for f in "$data_fs" "$mutfile"; do
+  for f in "$data_fs" ${mutfile:+"$mutfile"}; do
     [[ -s "$f" ]] || {
-      echo "run_bestdemo: missing sfs output for '${base}': ${f}" >&2
-      echo "      Run scripts/sfs/run_concat.sh first, or check FS_RUN." >&2
+      echo "run_bestdemo: missing input for '${base}': ${f}" >&2
+      echo "      Run scripts/sfs/run_concat.sh (bed mode) or" >&2
+      echo "      scripts/input/run_input.sh (sfs mode) first, or check FS_RUN." >&2
       failed=1; continue 2; }
   done
   if ! compgen -G "${d}/*.InferDM.bestfits" > /dev/null; then
@@ -161,25 +161,31 @@ def plain_ticks():
 # Na = theta / (2 * mutation_ctrl_diploid). The genome-wide row of the
 # concatenated fsmut table is the one whose fsfile column ends in ".etal";
 # the per-chromosome rows follow it.
-with open(mutfile) as fh:
-    header = fh.readline().rstrip("\n").split("\t")
-    rows = [dict(zip(header, line.rstrip("\n").split("\t")))
-            for line in fh if line.strip()]
-etal = [r for r in rows if "etal" in r.get("fsfile", "")]
-if not etal:
-    die("no genome-wide ('.etal') row in %s: it holds only per-chromosome rows, "
-        "so the control mutation count cannot be formed" % mutfile)
-try:
-    length = float(etal[0]["length_adj_inputbed"])
-    rate = float(etal[0]["avepersite_diploi_Roulette_mutrate"])
-except (KeyError, ValueError) as exc:
-    die("cannot read length_adj_inputbed / avepersite_diploi_Roulette_mutrate "
-        "from %s (%s)" % (mutfile, exc))
-u = ROULETTE_SCALE * rate / 2
-mutation_ctrl_diploid = 2 * (u * length)
-if mutation_ctrl_diploid <= 0:
-    die("the control mutation count came out as %r; check %s"
-        % (mutation_ctrl_diploid, mutfile))
+#
+# INPUT_MODE=sfs passes no mutation table: there is no mu*L, so Na is unknown
+# here and is written as NA. Nothing up to the DFE fit needs it in that mode -
+# the cache uses absolute gamma bounds - and run_scale_s.sh supplies it later.
+mutation_ctrl_diploid = None
+if mutfile:
+    with open(mutfile) as fh:
+        header = fh.readline().rstrip("\n").split("\t")
+        rows = [dict(zip(header, line.rstrip("\n").split("\t")))
+                for line in fh if line.strip()]
+    etal = [r for r in rows if "etal" in r.get("fsfile", "")]
+    if not etal:
+        die("no genome-wide ('.etal') row in %s: it holds only per-chromosome rows, "
+            "so the control mutation count cannot be formed" % mutfile)
+    try:
+        length = float(etal[0]["length_adj_inputbed"])
+        rate = float(etal[0]["avepersite_diploi_Roulette_mutrate"])
+    except (KeyError, ValueError) as exc:
+        die("cannot read length_adj_inputbed / avepersite_diploi_Roulette_mutrate "
+            "from %s (%s)" % (mutfile, exc))
+    u = ROULETTE_SCALE * rate / 2
+    mutation_ctrl_diploid = 2 * (u * length)
+    if mutation_ctrl_diploid <= 0:
+        die("the control mutation count came out as %r; check %s"
+            % (mutation_ctrl_diploid, mutfile))
 
 # --------------------------------------------------------- collect the fits --
 # One entry per .bestfits file, keyed by the p0 marker in its name (the third
@@ -227,19 +233,22 @@ if not data_dict:
 if "theta" not in names:
     die("the .bestfits header has no theta column: %s" % names)
 
+have_na = mutation_ctrl_diploid is not None
 for entry in data_dict.values():
-    entry["Na"] = entry["theta"] / (2 * mutation_ctrl_diploid)
+    entry["Na"] = (entry["theta"] / (2 * mutation_ctrl_diploid) if have_na
+                   else "NA")
 
 lls = [e["ll"] for e in data_dict.values()]
-nas = [e["Na"] for e in data_dict.values()]
 
 # ------------------------------------------------------------- ll ~ Na, all --
-plt.scatter(nas, lls)
-plain_ticks()
-plt.xlabel("Na")
-plt.ylabel("ll")
-plt.title("%s: ll ~ Na (%d converged fits)" % (model, len(lls)))
-save("ll_Na")
+if have_na:
+    nas = [e["Na"] for e in data_dict.values()]
+    plt.scatter(nas, lls)
+    plain_ticks()
+    plt.xlabel("Na")
+    plt.ylabel("ll")
+    plt.title("%s: ll ~ Na (%d converged fits)" % (model, len(lls)))
+    save("ll_Na")
 
 # ------------------------------------------------------------------- cutoff --
 # Given positive, used negative. If it is stricter than the best fit nothing
@@ -265,8 +274,9 @@ out = {
     "dir_outdemog": demo_dir,
     "model": model,
     "likelyhood_cutoff": cutoff_input,
-    "mutfile": mutfile,
-    "mutation_ctrl_diploid": mutation_ctrl_diploid,
+    "mutfile": mutfile or "NA",
+    "mutation_ctrl_diploid": ("NA" if mutation_ctrl_diploid is None
+                              else mutation_ctrl_diploid),
     "max_ll_key": best_key,
 }
 out.update(best)
@@ -278,7 +288,8 @@ with open(os.path.join(demo_dir, "best_inference.txt"), "w") as fh:
 with open(os.path.join(demo_dir, "maxll_demoparam_file.txt"), "w") as fh:
     fh.write("dir_outdemog model bestfit_demogfile mutation_ctrl_diploid theta\n")
     fh.write("%s %s %s%s.InferDM.bestfits %s %s\n"
-             % (demo_dir, model, model, best_key, mutation_ctrl_diploid,
+             % (demo_dir, model, model, best_key,
+                "NA" if mutation_ctrl_diploid is None else mutation_ctrl_diploid,
                 best["theta"]))
 print("run_bestdemo: max_ll_key=%s ll=%s Na=%s" % (best_key, best["ll"], best["Na"]))
 
@@ -293,7 +304,7 @@ def circle(entry, x, y, label):
                 linewidths=1, facecolors="none", label=label)
 
 
-for param in ["Na"] + params:
+for param in (["Na"] if have_na else []) + params:
     xs = [e[param] for e in kept.values()]
     ys = [e["ll"] for e in kept.values()]
     plt.scatter(xs, ys)
@@ -306,7 +317,7 @@ for param in ["Na"] + params:
     plt.title("%s: ll ~ %s (ll > %.1f)" % (model, param, cutoff))
     save("ll_%s" % param)
 
-for param in params:
+for param in (params if have_na else []):
     xs = [e[param] for e in kept.values()]
     ys = [e["Na"] for e in kept.values()]
     sc = plt.scatter(xs, ys, c=[e["ll"] for e in kept.values()],
@@ -376,9 +387,14 @@ done
 # ---------------------------------------------------------------- checkpoint --
 # Diagnostic only: a bug in the check must never discard a finished stage, so its
 # failure warns and the stage's own exit status is left alone.
+if [[ "$INPUT_MODE" == "sfs" ]]; then
+  where_fs=(--sfs-out "${OUT}/input" --ctrl-fs-glob neutral.fs --na-optional)
+else
+  where_fs=(--sfs-out "${OUT}/sfs")
+fi
 if ! python3 "${REPO_DIR}/scripts/checks/check_demo.py" \
        --out "${OUT}/demo" --run "${FS_RUN}-${DEMO_MODEL}-${DEMO_RUN}" \
-       --sfs-out "${OUT}/sfs" --fs-run "${FS_RUN}" \
+       "${where_fs[@]}" --fs-run "${FS_RUN}" \
        --rare-max-count "${RESID_RARE_MAX_COUNT}" \
        --max-rare-large "${RESID_MAX_RARE_LARGE}" \
        --max-rare-badfit "${RESID_MAX_RARE_BADFIT}" \

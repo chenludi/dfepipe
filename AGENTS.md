@@ -42,6 +42,12 @@ stretches of DNA we believe are not under selection. The comparison is what
 separates "selection removed these mutations" from "human population history
 makes every spectrum look like this."
 
+**A second way in.** With `INPUT_MODE=sfs` the user brings the two spectra
+themselves - a neutral one (e.g. synonymous) and a selected one (e.g. missense)
+- with the ratio of their mutational targets, and prep and sfs are replaced by
+one input step. The DFE then comes out in gamma = 2·Na·s and is converted to s
+afterwards, for any mutation rate, without refitting. `docs/INPUT_SFS.md`.
+
 ---
 
 ## 2. The conversation to have first
@@ -386,13 +392,14 @@ nearly invisible.
 README.md              the front page: what this is, what it needs, how to run it
 AGENTS.md              this file
 docs/PIPELINE.md       per-stage detail: inputs, outputs, what each check means
+docs/INPUT_SFS.md      INPUT_MODE=sfs: your own spectra in, DFE in gamma, s afterwards
 docs/io_schematic.*    what each stage reads and writes, and where it lands
 docs/pipeline_schematic.*  the same pipeline as jobs: one box per qsub
 examples/              one worked run, with the small outputs to compare against
 config/pipeline.conf   every tunable, grouped by purpose, with defaults
 config/profiles/       site paths. template.conf to start a new one
 scripts/chains/        run_all.sh, the entry point
-scripts/<stage>/       prep sfs demo cache dfe summary
+scripts/<stage>/       prep sfs demo cache dfe summary, and input (INPUT_MODE=sfs)
 scripts/sge/           submit_*.sh and worker_*.sh, one pair per array stage
 scripts/checks/        check_*.py, one per stage, plus check_bed.py and gate.py
 sync/push.sh           copy the package to a cluster; CHECK=1 compares

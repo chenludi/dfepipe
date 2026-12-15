@@ -452,7 +452,7 @@ def _bed_base(bed):
 def row_for(dfe_dir, test_fs_dir, neu_dir, base, pdf, cfg, rare_max_count,
             num_convergence, max_notrun_frac=DFE_MAX_NOTRUN_FRAC,
             min_converged_frac=DFE_MIN_CONVERGED_FRAC,
-            min_converged_n=DFE_MIN_CONVERGED_N):
+            min_converged_n=DFE_MIN_CONVERGED_N, test_fs_glob=TEST_FS_GLOB):
     """The single check row for one bed and one pdf."""
     is_neu = pdf == "neu"
 
@@ -481,7 +481,7 @@ def row_for(dfe_dir, test_fs_dir, neu_dir, base, pdf, cfg, rare_max_count,
         ll_neu = read_neu_ll(neu_dir)
         outcomes = count_outcomes(dfe_dir)
 
-    test = sorted(glob.glob(os.path.join(test_fs_dir, TEST_FS_GLOB)))
+    test = sorted(glob.glob(os.path.join(test_fs_dir, test_fs_glob)))
     data = read_fs(test[0]) if test else None
     model = read_fs(os.path.join(dfe_dir, MODEL_FS_NAME))
     metrics = None
@@ -546,8 +546,13 @@ def main(argv=None):
     ap.add_argument("--pdf", required=True, help="the pdf this run fitted")
     ap.add_argument("--neu-run", default=None,
                     help="the neutral run directory name, for the null ll")
-    ap.add_argument("--sfs-out", required=True, help="the sfs output root, $OUT/sfs")
+    ap.add_argument("--sfs-out", required=True,
+                    help="where the selected spectrum's directory is: $OUT/sfs "
+                         "(bed mode) or $OUT/input (sfs mode)")
     ap.add_argument("--fs-run", required=True, help="FS_RUN")
+    ap.add_argument("--test-fs-glob", default=TEST_FS_GLOB,
+                    help="the selected spectrum's name in that directory; "
+                         "selected.fs in sfs mode")
     ap.add_argument("--rare-max-count", type=int,
                     default=conf.get_int("RESID_RARE_MAX_COUNT", 4))
     ap.add_argument("--max-rare-large", type=float,
@@ -595,7 +600,7 @@ def main(argv=None):
             base, a.pdf, cfg, a.rare_max_count, a.num_convergence,
             max_notrun_frac=a.max_notrun_frac,
             min_converged_frac=a.min_converged_frac,
-            min_converged_n=a.min_converged_n))
+            min_converged_n=a.min_converged_n, test_fs_glob=a.test_fs_glob))
 
     os.makedirs(a.out, exist_ok=True)
     dest = os.path.join(a.out, "check_dfe.%s.tsv" % a.run)

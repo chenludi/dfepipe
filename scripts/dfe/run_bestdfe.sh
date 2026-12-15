@@ -78,6 +78,8 @@ REPO_DIR="${REPO_DIR:-$(dirname "$(dirname "$here")")}"
 source "${REPO_DIR}/config/pipeline.conf"
 # shellcheck source=../../config/env.sh
 source "${REPO_DIR}/config/env.sh"
+# shellcheck source=../input/inputs.sh
+source "${REPO_DIR}/scripts/input/inputs.sh"
 
 : "${OUT:?OUT not set}"
 : "${FS_RUN:?FS_RUN not set}"
@@ -127,20 +129,18 @@ esac
 # --------------------------------------------------------------- preflight ----
 beds=(); test_fs=(); mut_t=(); mut_c=(); nas=(); caches=(); dirs=(); csvnames=()
 for bed in "$@"; do
-  base="$(basename "$bed" .bed)"
-  shortbase="s.nc_exHET_noq.${base}"
-  shortbase="${shortbase/s.nc_/}"
-  shortbase="${shortbase/nc_/}"
-  fsbase2="${shortbase}_${CTRL_TAG}.chrs_1t22"
-  sfs_dir="${OUT}/sfs/${base}/${FS_RUN}"
+  # scripts/input/inputs.sh. sfs mode has no mutation tables.
+  dfepipe_inputs "$bed"
+  base="$IN_BASE"
+  fsbase2="$IN_LABEL"
   demo_dir="${OUT}/demo/${base}/${FS_RUN}-${DEMO_MODEL}-${DEMO_RUN}"
   best="${demo_dir}/best_inference.txt"
   d="${OUT}/dfe/${base}/${CACHE_RUN}-${CACHE_MARKER}-${pdf}-${DFE_RUN}"
 
-  t_fs="${sfs_dir}/has_qui.${fsbase2}.fs"
-  t_mut="${sfs_dir}/fsmut.has_qui.${fsbase2}.tab"
-  c_mut="${sfs_dir}/fsmut.quiecent_ctrl.${fsbase2}.tab"
-  for f in "$t_fs" "$t_mut" "$c_mut" "$best"; do
+  t_fs="$IN_SEL_FS"
+  t_mut="$IN_SEL_MUT"
+  c_mut="$IN_NEU_MUT"
+  for f in "$t_fs" ${t_mut:+"$t_mut"} ${c_mut:+"$c_mut"} "$best"; do
     [[ -s "$f" ]] || {
       echo "run_bestdfe: missing upstream output for '${base}': ${f}" >&2
       exit 1; }
@@ -177,7 +177,8 @@ for i in "${!beds[@]}"; do
   echo "run_bestdfe: ${base} ${pdf}: collecting the fits in ${d}"
   if ! python3 - "$d" "$pdf" "${test_fs[$i]}" "${caches[$i]}" "${mut_t[$i]}" \
                 "${nas[$i]}" "${csvnames[$i]}" "$DFE_CUTOFF_RANK" \
-                "$DFE_PLOT_TOP" "${PNG:-0}" "$ROULETTE_SCALE" $DFE_BINS <<'PY'
+                "$DFE_PLOT_TOP" "${PNG:-0}" "$ROULETTE_SCALE" \
+                "$(dfepipe_bins_unit)" $(dfepipe_bins) <<'PY'
 """Collect the DFE fits, pick the best, discretise it, plot.
 
 A faithful port of plot_converge_dfe_0430.py and plot_DFE_single.py; the
@@ -202,10 +203,15 @@ import dadi.DFE as DFE                    # noqa: E402
 (dfe_dir, pdf, testfs, cachefile, fsmutt, na_arg, csvname, cutoff_rank_arg,
  plot_top_arg) = sys.argv[1:10]
 want_png = sys.argv[10] not in ("", "0", "no", "false")
-bins = [float(b) for b in sys.argv[12:]]
+# "s" (bed mode): bins in |s|, through Na. "gamma" (INPUT_MODE=sfs): no Na and
+# no mutation table; bins in |gamma| = 2*Na*|s|, through the fitted scale as it
+# stands, and the s columns of large_ll.txt are NA. run_scale_s.sh does s later.
+bins_unit = sys.argv[12]
+bins = [float(b) for b in sys.argv[13:]]
 
 ROULETTE_SCALE = float(sys.argv[11])
-Na = float(na_arg)
+in_gamma = bins_unit == "gamma"
+Na = None if in_gamma else float(na_arg)
 cutoff_rank = int(cutoff_rank_arg)
 plot_top = int(plot_top_arg)
 
@@ -235,7 +241,7 @@ def getul2(fsmutfile):
 
 
 if len(bins) < 2:
-    die("DFE_BINS needs at least two edges, got %r" % bins)
+    die("the DFE bins need at least two edges, got %r" % bins)
 
 PDF_FUNCS = {
     "gamma": getattr(DFE.PDFs, "gamma", None),
@@ -246,11 +252,15 @@ if pdf_func is None:
     die("dadi.DFE.PDFs has no '%s'. gamma is stock; neugamma comes from "
         "setup/patches/dadi_DFE_PDFs.patch - run setup/setup.sh" % pdf)
 
-mutation_test_diploid = getul2(fsmutt)
-if mutation_test_diploid <= 0:
-    die("the test mutation count came out as %r; check %s"
-        % (mutation_test_diploid, fsmutt))
-scale_scaleparam = 1.0 / (2 * Na)
+if in_gamma:
+    mutation_test_diploid = None
+    scale_scaleparam = None
+else:
+    mutation_test_diploid = getul2(fsmutt)
+    if mutation_test_diploid <= 0:
+        die("the test mutation count came out as %r; check %s"
+            % (mutation_test_diploid, fsmutt))
+    scale_scaleparam = 1.0 / (2 * Na)
 
 # --------------------------------------------------------- collect the fits --
 # One row per .bestfits file: the BEST (highest ll) row of its converged block.
@@ -306,12 +316,16 @@ for required in ("Log(likelihood)", "theta", "shape", "scale"):
 
 ll_name = names[0]
 for entry in data_dict.values():
+    if in_gamma:
+        # Kept as columns, so large_ll.txt has one layout in both modes.
+        entry["scale_div2Na"] = entry["sdadi"] = entry["Ne"] = "NA"
+        continue
     entry["scale_div2Na"] = entry["scale"] * scale_scaleparam
     entry["sdadi"] = entry["shape"] * entry["scale_div2Na"]
     # Na again, from the DFE fit's own theta; the original called it Ne.
     entry["Ne"] = entry["theta"] / (2 * mutation_test_diploid)
 columns = list(names) + ["scale_div2Na", "sdadi", "Ne"]
-params_plot = columns[1:]
+params_plot = list(names[1:]) if in_gamma else columns[1:]
 
 # ------------------------------------------------------------------- cutoff --
 # The k-th largest ll, k = max(round(n*0.05), cutoff_rank), clamped to the last
@@ -401,15 +415,16 @@ for rank, (filename, values) in enumerate(sorted_rows[:plot_top], start=1):
 # --------------------------------------------------------- the discretised DFE --
 # The FIRST row of large_ll.txt through the gamma CDF over the bins, scaled by
 # (1-pneu), with pneu added to the first bin (plot_DFE_single.py:119-126). The
-# scale is scale_div2Na, so the bins are in units of |s|, not of gamma.
+# scale is scale_div2Na, so the bins are in units of |s|, not of gamma - except
+# in INPUT_MODE=sfs, where the scale is used as fitted and the bins are |gamma|.
 top = sorted_rows[0][1]
 shape = top["shape"]
-scale_div2Na = top["scale_div2Na"]
+bin_scale = top["scale"] if in_gamma else top["scale_div2Na"]
 pneu = float(top.get("pneu", 0.0))
 
 
 def cdf(x):
-    return gamma_dist.cdf(x, shape, 0, scale=scale_div2Na)
+    return gamma_dist.cdf(x, shape, 0, scale=bin_scale)
 
 
 values = [cdf(bins[j + 1]) - cdf(bins[j]) for j in range(len(bins) - 1)]
@@ -417,7 +432,8 @@ values = [v * (1 - pneu) for v in values]
 values[0] = values[0] + pneu
 
 csvpath = os.path.join(dfe_dir, csvname)
-labels = ["%s <= |s| < %s" % (bins[j], bins[j + 1]) for j in range(len(bins) - 1)]
+labels = ["%s <= |%s| < %s" % (bins[j], bins_unit, bins[j + 1])
+          for j in range(len(bins) - 1)]
 rowname = os.path.splitext(csvname)[0]
 frame = pd.DataFrame([values], columns=labels, index=[rowname])
 frame.to_csv(csvpath)
@@ -429,7 +445,8 @@ print("run_bestdfe: best ll=%s from %s; %s"
 fig = plt.figure(figsize=(8, 4))
 plt.bar(range(len(labels)), values)
 plt.xticks(range(len(labels)), labels, fontsize=8)
-plt.xlabel("selection coefficient |s|")
+plt.xlabel("scaled selection coefficient |gamma| = 2Na|s|" if in_gamma
+           else "selection coefficient |s|")
 plt.ylabel("Proportion of mutations")
 plt.title(rowname, fontsize=9)
 plt.tight_layout()
@@ -437,8 +454,9 @@ save(fig, os.path.splitext(csvname)[0])
 
 with open(os.path.join(dfe_dir, "spec.bestdfe.txt"), "w") as fh:
     for key, value in (
-            ("pdf", pdf), ("Na", Na),
-            ("mutation_test_diploid", mutation_test_diploid),
+            ("pdf", pdf), ("Na", "NA" if Na is None else Na),
+            ("mutation_test_diploid",
+             "NA" if mutation_test_diploid is None else mutation_test_diploid),
             ("n_bestfits_files", len(files)),
             ("n_converged", len(data_dict)),
             ("cutoff_rank", k), ("likelihood_cutoff", cutoff),
@@ -446,6 +464,7 @@ with open(os.path.join(dfe_dir, "spec.bestdfe.txt"), "w") as fh:
             ("best_ll", top[ll_name]), ("cachefile", cachefile),
             ("test_fs", testfs), ("fsmut_test", fsmutt),
             ("dfe_bins", " ".join(str(b) for b in bins)),
+            ("dfe_bins_unit", bins_unit),
             ("dfe_csv", csvname), ("plot_top", plot_top)):
         fh.write("%s=%s\n" % (key, value))
 PY
@@ -458,10 +477,15 @@ done
 # ---------------------------------------------------------------- checkpoint --
 # Diagnostic only: a bug in the check must never discard a finished stage, so its
 # failure warns and the stage's own exit status is left alone.
+if [[ "$INPUT_MODE" == "sfs" ]]; then
+  where_fs=(--sfs-out "${OUT}/input" --test-fs-glob selected.fs)
+else
+  where_fs=(--sfs-out "${OUT}/sfs")
+fi
 if ! python3 "${REPO_DIR}/scripts/checks/check_dfe.py" \
        --out "${OUT}/dfe" --run "${CACHE_RUN}-${CACHE_MARKER}-${pdf}-${DFE_RUN}" --pdf "${pdf}" \
        --neu-run "${CACHE_RUN}-${CACHE_MARKER}-neu-${DFE_RUN}" \
-       --sfs-out "${OUT}/sfs" --fs-run "${FS_RUN}" \
+       "${where_fs[@]}" --fs-run "${FS_RUN}" \
        --rare-max-count "${RESID_RARE_MAX_COUNT}" \
        --max-rare-large "${RESID_MAX_RARE_LARGE}" \
        --max-rare-badfit "${RESID_MAX_RARE_BADFIT}" \

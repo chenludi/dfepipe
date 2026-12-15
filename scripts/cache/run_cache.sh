@@ -128,6 +128,16 @@ else
   echo "      the row reads: ${row}" >&2
   exit 1
 fi
+# INPUT_MODE=sfs fits in gamma and converts to s afterwards, for whatever mu*L
+# is given then. A cache whose bounds were 2*s*Na would tie the fit to one mu*L,
+# and in that mode there is none: Na is NA.
+if [[ "$INPUT_MODE" == "sfs" && -z "$abs_lo" ]]; then
+  echo "run_cache: INPUT_MODE=sfs needs a marker with absolute gamma bounds" >&2
+  echo "      (gamma_lo/gamma_hi), so the cache does not depend on mu*L." >&2
+  echo "      '${CACHE_MARKER}' scales them by Na. Use CACHE_MARKER=gamma1, or" >&2
+  echo "      add a row to ${CACHE_MARKER_TABLE}." >&2
+  exit 1
+fi
 [[ "$row_gamma_pts" != "NA" ]] && GAMMA_PTS="$row_gamma_pts"
 [[ "$row_grids"     != "NA" ]] && GRIDS="$row_grids"
 # From here on the resolved values are used under their lowercase names; the
@@ -155,7 +165,10 @@ for bed in "$@"; do
   na="$(awk -F: '/^Na:/ {print $2; exit}' "$best")"
   [[ -n "$key" ]] || { echo "run_cache: ${best} has no max_ll_key:" >&2; exit 1; }
   [[ -n "$na" ]] || { echo "run_cache: ${best} has no Na:" >&2; exit 1; }
-  if ! awk -v n="$na" 'BEGIN {exit !(n + 0 > 0)}'; then
+  # sfs mode writes Na:NA and its bounds are absolute, so Na is not used there.
+  if [[ "$INPUT_MODE" == "sfs" && "$na" == "NA" ]]; then
+    :
+  elif ! awk -v n="$na" 'BEGIN {exit !(n + 0 > 0)}'; then
     echo "run_cache: ${base}: Na='${na}' is not positive, so 2*s*Na is meaningless" >&2
     exit 1
   fi

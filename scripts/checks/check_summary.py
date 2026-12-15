@@ -9,7 +9,9 @@ the fit. It asks whether the table can be read at face value:
     WARN  ll_neu or a pdf's likelihood is NA - that column came from nothing
     WARN  a pdf's DFE bins do not sum to 1 within BIN_SUM_TOL
     WARN  a pdf's likelihood is no better than ll_neu: selection buys nothing
-    WARN  u, l or ul is NA, so the mutational target is unknown
+    WARN  u, l or ul is NA, so the mutational target is unknown (bed mode only:
+          INPUT_MODE=sfs has no mutational target by design, and its rows are
+          keyed by dataset name rather than by the bed's short name)
     PASS  one row per bed, every value present, bins summing to 1
 
 Everything but a structurally unusable table is a WARN, for the same reason as
@@ -44,7 +46,7 @@ def _float(value):
         return None
 
 
-def assess_row(row, fit_pdfs, bin_sum_tol=BIN_SUM_TOL):
+def assess_row(row, fit_pdfs, bin_sum_tol=BIN_SUM_TOL, sfs_mode=False):
     """(status, reasons) for one bed's row."""
     reasons = []
 
@@ -80,7 +82,7 @@ def assess_row(row, fit_pdfs, bin_sum_tol=BIN_SUM_TOL):
                     "%s DFE bins sum to %.6f, not 1 (tolerance %g): the "
                     "discretisation lost mass" % (pdf, total, bin_sum_tol))
 
-    for name in ("u", "l", "ul"):
+    for name in (() if sfs_mode else ("u", "l", "ul")):
         if _float(row.get(name)) is None:
             reasons.append(
                 "%s is NA: the fsmut table was unreadable, so the mutational "
@@ -122,7 +124,8 @@ def _bed_base(bed):
     return base[:-4] if base.endswith(".bed") else base
 
 
-def rows_for(out_dir, run, beds, pdfs, ctrl_tag, bin_sum_tol=BIN_SUM_TOL):
+def rows_for(out_dir, run, beds, pdfs, ctrl_tag, bin_sum_tol=BIN_SUM_TOL,
+             sfs_mode=False):
     path = os.path.join(out_dir, run, TABLE_NAME)
     fit_pdfs = [p for p in pdfs if p != "neu"]
 
@@ -139,14 +142,15 @@ def rows_for(out_dir, run, beds, pdfs, ctrl_tag, bin_sum_tol=BIN_SUM_TOL):
                               "its columns do not mean what they say"
                               % (n, len(columns))})
     for bed in beds:
-        key = short_base(_bed_base(bed), ctrl_tag)
+        key = _bed_base(bed) if sfs_mode else short_base(_bed_base(bed), ctrl_tag)
         row = table.get(key)
         if row is None:
             out.append({"item": key, "status": "FAIL", "n_rows": len(table),
                         "reason": "no row in %s. The table has: %s"
                                   % (TABLE_NAME, ", ".join(sorted(table)) or "nothing")})
             continue
-        status, reasons = assess_row(row, fit_pdfs, bin_sum_tol=bin_sum_tol)
+        status, reasons = assess_row(row, fit_pdfs, bin_sum_tol=bin_sum_tol,
+                                     sfs_mode=sfs_mode)
         out.append({"item": key, "status": status, "n_rows": len(table),
                     "reason": "; ".join(reasons) or "NA"})
     return out
@@ -159,11 +163,12 @@ def main(argv=None):
     ap.add_argument("--pdfs", required=True, help="PDFS, space separated")
     ap.add_argument("--ctrl-tag", default=conf.get("CTRL_TAG", "qui2"))
     ap.add_argument("--bin-sum-tol", type=float, default=BIN_SUM_TOL)
+    ap.add_argument("--input-mode", choices=("bed", "sfs"), default="bed")
     ap.add_argument("beds", nargs="+")
     a = ap.parse_args(argv)
 
     rows = rows_for(a.out, a.run, a.beds, a.pdfs.split(), a.ctrl_tag,
-                    bin_sum_tol=a.bin_sum_tol)
+                    bin_sum_tol=a.bin_sum_tol, sfs_mode=a.input_mode == "sfs")
     # The other checks create their stage root too. Without it a missing
     # directory raises FileNotFoundError, no check file is written, and the
     # next stage's gate then blocks on a file that nothing will ever create.

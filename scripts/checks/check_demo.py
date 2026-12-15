@@ -59,13 +59,17 @@ _FLOAT_KEYS = ("Na", "theta", "ll", "mutation_ctrl_diploid", "likelyhood_cutoff"
 # ------------------------------------------------------------------- verdict --
 
 def assess_demo(metrics, top_lls, cfg, na=None, n_fits=None,
-                ll_spread_warn=CONVERGENCE_LL_SPREAD):
+                ll_spread_warn=CONVERGENCE_LL_SPREAD, na_required=True):
     """(status, reasons) for one bed. See the module docstring.
 
     `metrics` is a residual_metrics() mapping, or None when the spectra could
     not be read. `top_lls` are the best log-likelihoods across fits, `na` the Na
     from best_inference.txt (None when that file is missing or unparseable) and
     `cfg` the threshold mapping residuals.classify takes.
+
+    `na_required=False` is INPUT_MODE=sfs: there is no mu*L, run_bestdemo.sh
+    writes `Na:NA`, and the cache uses absolute gamma bounds, so an NA Na is
+    expected rather than a fault. A missing best_inference.txt still fails.
     """
     fails = []
     if n_fits is not None and n_fits < 1:
@@ -78,14 +82,16 @@ def assess_demo(metrics, top_lls, cfg, na=None, n_fits=None,
             "%s is missing or unparseable: the later stages grep it for "
             "'max_ll_key:' and 'Na:', so nothing downstream can run. Re-run "
             "scripts/demo/run_bestdemo.sh" % BEST_INFERENCE_NAME)
-    elif not math.isfinite(na) or na <= 0:
+    elif na == "NA" and not na_required:
+        pass
+    elif na == "NA" or not math.isfinite(na) or na <= 0:
         # isfinite as well as > 0: a NaN or inf Na passed the old `na <= 0` test,
         # and every 2*s*Na gamma bound in the cache stage is derived from it, so
         # the cache would have been built over a NaN range without a word.
         fails.append(
             "Na is %g, not a positive finite number: theta or the control "
             "mutation count is wrong, so every 2*s*Na gamma bound downstream "
-            "would be too" % na)
+            "would be too" % (float("nan") if na == "NA" else na))
     if metrics is None:
         fails.append(
             "the model and data spectra could not be read, so the fit was not "
@@ -116,13 +122,16 @@ def assess_demo(metrics, top_lls, cfg, na=None, n_fits=None,
 
 # ------------------------------------------------------------------- readers --
 
-def parse_best_inference(path):
+def parse_best_inference(path, na_required=True):
     """best_inference.txt as a dict, or None if it is absent or unusable.
 
     The file is `key:value` per line, written by run_bestdemo.sh in the
     historical order. Values that should be numbers are converted; a value that
     will not convert leaves the key as the raw string, except for the keys the
     verdict depends on, whose absence makes the whole file unusable.
+
+    With na_required=False (INPUT_MODE=sfs) the literal `Na:NA` is accepted and
+    kept as the string "NA".
     """
     try:
         with open(path) as fh:
@@ -139,14 +148,17 @@ def parse_best_inference(path):
 
     if any(k not in out for k in _REQUIRED_KEYS):
         return None
+    na_absent = not na_required and out.get("Na") == "NA"
     for k in _FLOAT_KEYS:
         if k in out:
+            if k == "Na" and na_absent:
+                continue
             try:
                 out[k] = float(out[k])
             except ValueError:
                 if k in _REQUIRED_KEYS:
                     return None
-    if not isinstance(out.get("Na"), float):
+    if not (isinstance(out.get("Na"), float) or na_absent):
         return None
     return out
 
@@ -218,24 +230,27 @@ def _bed_base(bed):
 
 # ---------------------------------------------------------------------- rows --
 
-def row_for(demo_dir, ctrl_fs_dir, base, cfg, rare_max_count, num_convergence):
+def row_for(demo_dir, ctrl_fs_dir, base, cfg, rare_max_count, num_convergence,
+            ctrl_fs_glob=CTRL_FS_GLOB, na_required=True):
     """The single check row for one bed."""
     fits = sorted(glob.glob(os.path.join(demo_dir, "*.InferDM.bestfits")))
     lls = [ll for ll in (read_bestfits_ll(f) for f in fits) if ll is not None]
     lls.sort(reverse=True)
     top = lls[:num_convergence]
 
-    best = parse_best_inference(os.path.join(demo_dir, BEST_INFERENCE_NAME))
+    best = parse_best_inference(os.path.join(demo_dir, BEST_INFERENCE_NAME),
+                                na_required=na_required)
     na = best["Na"] if best else None
 
-    ctrl = sorted(glob.glob(os.path.join(ctrl_fs_dir, CTRL_FS_GLOB)))
+    ctrl = sorted(glob.glob(os.path.join(ctrl_fs_dir, ctrl_fs_glob)))
     data = read_fs(ctrl[0]) if ctrl else None
     model = read_fs(os.path.join(demo_dir, MODEL_FS_NAME))
     metrics = None
     if data is not None and model is not None and len(data) == len(model):
         metrics = residual_metrics(model, data, rare_max_count=rare_max_count)
 
-    status, reasons = assess_demo(metrics, top, cfg, na=na, n_fits=len(fits))
+    status, reasons = assess_demo(metrics, top, cfg, na=na, n_fits=len(fits),
+                                  na_required=na_required)
 
     row = {
         "item": base,
@@ -263,8 +278,15 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="the demo output root, $OUT/demo")
     ap.add_argument("--run", required=True,
                     help="the run directory name, <FS_RUN>-<DEMO_MODEL>-<DEMO_RUN>")
-    ap.add_argument("--sfs-out", required=True, help="the sfs output root, $OUT/sfs")
+    ap.add_argument("--sfs-out", required=True,
+                    help="where the neutral spectrum's directory is: $OUT/sfs "
+                         "(bed mode) or $OUT/input (sfs mode)")
     ap.add_argument("--fs-run", required=True, help="FS_RUN")
+    ap.add_argument("--ctrl-fs-glob", default=CTRL_FS_GLOB,
+                    help="the neutral spectrum's name in that directory; "
+                         "neutral.fs in sfs mode")
+    ap.add_argument("--na-optional", action="store_true",
+                    help="INPUT_MODE=sfs: accept Na:NA in best_inference.txt")
     ap.add_argument("--rare-max-count", type=int,
                     default=conf.get_int("RESID_RARE_MAX_COUNT", 4))
     ap.add_argument("--max-rare-large", type=float,
@@ -300,7 +322,8 @@ def main(argv=None):
         rows.append(row_for(
             os.path.join(a.out, base, a.run),
             os.path.join(a.sfs_out, base, a.fs_run),
-            base, cfg, a.rare_max_count, a.num_convergence))
+            base, cfg, a.rare_max_count, a.num_convergence,
+            ctrl_fs_glob=a.ctrl_fs_glob, na_required=not a.na_optional))
 
     os.makedirs(a.out, exist_ok=True)
     dest = os.path.join(a.out, "check_demo.%s.tsv" % a.run)

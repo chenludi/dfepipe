@@ -44,6 +44,8 @@ REPO_DIR="${REPO_DIR:-$(dirname "$(dirname "$here")")}"
 source "${REPO_DIR}/config/pipeline.conf"
 # shellcheck source=../../config/env.sh
 source "${REPO_DIR}/config/env.sh"
+# shellcheck source=../input/inputs.sh
+source "${REPO_DIR}/scripts/input/inputs.sh"
 
 : "${OUT:?OUT not set}"
 : "${FS_RUN:?FS_RUN not set: the demo stage reads the sfs output}"
@@ -97,17 +99,16 @@ esac
 # hour and then finds a typo in the second bed has wasted the hour.
 fs_files=(); demo_dirs=(); fs_bases=()
 for bed in "${beds[@]}"; do
-  base="$(basename "$bed" .bed)"
-  # The genome-wide spectrum's name, as run_concat.sh builds it: prep's
-  # "s.nc_exHET_noq.<base>" with the "s.nc_" and then "nc_" prefixes dropped.
-  shortbase="s.nc_exHET_noq.${base}"
-  shortbase="${shortbase/s.nc_/}"
-  shortbase="${shortbase/nc_/}"
-  fsbase="quiecent_ctrl.${shortbase}_${CTRL_TAG}.chrs_1t22"
-  fs="${OUT}/sfs/${base}/${FS_RUN}/${fsbase}.fs"
+  # The neutral spectrum: the local controls' (bed mode), or the one the input
+  # stage took in (sfs mode). scripts/input/inputs.sh.
+  dfepipe_inputs "$bed"
+  base="$IN_BASE"
+  fs="$IN_NEU_FS"
+  fsbase="$(basename "$fs" .fs)"
   [[ -s "$fs" ]] || {
-    echo "run_demo: no control spectrum for '${base}': ${fs}" >&2
-    echo "      Run scripts/sfs/run_concat.sh first, or check FS_RUN." >&2
+    echo "run_demo: no neutral spectrum for '${base}': ${fs}" >&2
+    echo "      Run scripts/sfs/run_concat.sh (bed mode) or" >&2
+    echo "      scripts/input/run_input.sh (sfs mode) first, or check FS_RUN." >&2
     exit 1; }
   fs_files+=("$fs")
   fs_bases+=("$fsbase")

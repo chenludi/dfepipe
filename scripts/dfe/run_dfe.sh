@@ -71,6 +71,8 @@ REPO_DIR="${REPO_DIR:-$(dirname "$(dirname "$here")")}"
 source "${REPO_DIR}/config/pipeline.conf"
 # shellcheck source=../../config/env.sh
 source "${REPO_DIR}/config/env.sh"
+# shellcheck source=../input/inputs.sh
+source "${REPO_DIR}/scripts/input/inputs.sh"
 
 : "${OUT:?OUT not set}"
 : "${FS_RUN:?FS_RUN not set: the dfe stage reads the sfs output}"
@@ -122,27 +124,29 @@ esac
 
 # --------------------------------------------------------------- preflight ----
 # Every input for every bed is located before any fitting starts.
-beds=(); test_fs=(); mut_t=(); mut_c=(); popts=(); nas=(); caches=(); dirs=()
+beds=(); test_fs=(); mut_t=(); mut_c=(); ratios=(); popts=(); nas=(); caches=(); dirs=()
 for bed in "$@"; do
-  base="$(basename "$bed" .bed)"
-  # The genome-wide spectrum names, as run_concat.sh builds them.
-  shortbase="s.nc_exHET_noq.${base}"
-  shortbase="${shortbase/s.nc_/}"
-  shortbase="${shortbase/nc_/}"
-  fsbase2="${shortbase}_${CTRL_TAG}.chrs_1t22"
-  sfs_dir="${OUT}/sfs/${base}/${FS_RUN}"
+  # The selected spectrum, and either the two mutation tables (bed mode) or the
+  # recorded ratio (sfs mode). scripts/input/inputs.sh.
+  dfepipe_inputs "$bed"
+  base="$IN_BASE"
   demo_dir="${OUT}/demo/${base}/${FS_RUN}-${DEMO_MODEL}-${DEMO_RUN}"
   best="${demo_dir}/best_inference.txt"
 
-  t_fs="${sfs_dir}/has_qui.${fsbase2}.fs"
-  t_mut="${sfs_dir}/fsmut.has_qui.${fsbase2}.tab"
-  c_mut="${sfs_dir}/fsmut.quiecent_ctrl.${fsbase2}.tab"
-  for f in "$t_fs" "$t_mut" "$c_mut"; do
+  t_fs="$IN_SEL_FS"
+  t_mut="$IN_SEL_MUT"
+  c_mut="$IN_NEU_MUT"
+  for f in "$t_fs" ${t_mut:+"$t_mut"} ${c_mut:+"$c_mut"}; do
     [[ -s "$f" ]] || {
-      echo "run_dfe: missing sfs output for '${base}': ${f}" >&2
-      echo "      Run scripts/sfs/run_concat.sh first, or check FS_RUN." >&2
+      echo "run_dfe: missing input for '${base}': ${f}" >&2
+      echo "      Run scripts/sfs/run_concat.sh (bed mode) or" >&2
+      echo "      scripts/input/run_input.sh (sfs mode) first, or check FS_RUN." >&2
       exit 1; }
   done
+  if [[ "$INPUT_MODE" == "sfs" && -z "$IN_RATIO" ]]; then
+    echo "run_dfe: no ratio recorded for '${base}' in ${IN_DIR}/inputs.txt" >&2
+    exit 1
+  fi
   [[ -s "$best" ]] || {
     echo "run_dfe: no demographic best fit for '${base}': ${best}" >&2
     echo "      Run scripts/demo/run_bestdemo.sh first, or check DEMO_RUN." >&2
@@ -167,7 +171,7 @@ for bed in "$@"; do
     exit 1; }
 
   beds+=("$base"); test_fs+=("$t_fs"); mut_t+=("$t_mut"); mut_c+=("$c_mut")
-  popts+=("$popt"); nas+=("$na"); caches+=("$cache")
+  ratios+=("$IN_RATIO"); popts+=("$popt"); nas+=("$na"); caches+=("$cache")
   dirs+=("${OUT}/dfe/${base}/${CACHE_RUN}-${CACHE_MARKER}-${pdf}-${DFE_RUN}")
 done
 
@@ -238,7 +242,7 @@ if [[ -z "$pack_mode" ]]; then
                  "${mut_t[$i]}" "${mut_c[$i]}" "${nas[$i]}" \
                  "$lower" "$upper" "$nbins" "$OPTCOUNT" "$MAXEVAL" \
                  "$SGE_DFE_PE" "$NUM_CONVERGENCE" "$PACKNUMBER" \
-                 "$ROULETTE_SCALE" <<'PY'
+                 "$ROULETTE_SCALE" "${ratios[$i]}" <<'PY'
 """Write the InferDFE command packs. A faithful port of make_p0_dfe_0430.py.
 
 Differences are listed in run_dfe.sh's header.
@@ -256,9 +260,11 @@ import numpy as np
  packnumber_s) = sys.argv[1:17]
 
 ROULETTE_SCALE = float(sys.argv[17])
+# INPUT_MODE=sfs: theta_test/theta_ctrl as given, and Na is NA; "" in bed mode.
+input_ratio = sys.argv[18]
 nbins = int(nbins_s)
 packnumber = int(packnumber_s)
-Na = float(na_arg)
+Na = float(na_arg) if na_arg != "NA" else None
 
 
 def die(msg):
@@ -309,21 +315,36 @@ if len(lower) != want or len(upper) != want:
     die("%s needs %d bounds, got %d lower and %d upper"
         % (pdf, want, len(lower), len(upper)))
 
-mut_ctrl = getul(fsmutc)
-mut_test = getul(fsmutt)
-if mut_ctrl <= 0:
-    die("the control mutation count came out as %r; check %s" % (mut_ctrl, fsmutc))
-mutratio = mut_test / mut_ctrl
+if input_ratio:
+    mut_ctrl = mut_test = "NA"
+    mutratio = float(input_ratio)
+    if not mutratio > 0:
+        die("the input ratio is %r; it must be positive" % input_ratio)
+else:
+    mut_ctrl = getul(fsmutc)
+    mut_test = getul(fsmutt)
+    if mut_ctrl <= 0:
+        die("the control mutation count came out as %r; check %s" % (mut_ctrl, fsmutc))
+    mutratio = mut_test / mut_ctrl
 
-# The cache's gamma range, 2*s*Na with s from 1e-6 to 0.5 (make_p0...:266).
-# Hardcoded there and matching config's GAMMA_S_LOW / GAMMA_S_HIGH defaults; the
-# cache stage owns those keys, so they are not re-read here.
-gamma0_range = [2 * 0.000001 * Na, 2 * 0.5 * Na]
+if Na is not None:
+    # The cache's gamma range, 2*s*Na with s from 1e-6 to 0.5 (make_p0...:266).
+    # Hardcoded there and matching config's GAMMA_S_LOW / GAMMA_S_HIGH defaults;
+    # the cache stage owns those keys, so they are not re-read here.
+    gamma0_range = [2 * 0.000001 * Na, 2 * 0.5 * Na]
+else:
+    # INPUT_MODE=sfs: no Na, so the range is the cache's own |gamma| span, read
+    # from the cache itself - the same rule (starting means the cache covers),
+    # without a mu*L. Unpickling needs dadi, which the activated env provides.
+    import pickle
+    with open(cachefile, "rb") as fh:
+        _gammas = np.abs(np.asarray(pickle.load(fh).gammas, dtype=float))
+    gamma0_range = [float(_gammas.min()), float(_gammas.max())]
 
 pairs = valid_p0s(pdf, lower, upper, gamma0_range, nbins)
 if not pairs:
     die("not one of the %d^%d starting combinations has shape*scale inside "
-        "[%g, %g]: widen the bounds, or check Na=%g"
+        "[%g, %g]: widen the bounds, or check Na=%s"
         % (nbins, want, gamma0_range[0], gamma0_range[1], Na))
 
 # str() of a float is its shortest round-tripping form, which is what the
@@ -374,7 +395,7 @@ with open(os.path.join(dirout, "spec.txt"), "w") as fh:
             ("n_packs", len(packs)), ("packnumber", packnumber),
             ("num_bins", nbins), ("lbounds", lstr), ("ubounds", ustr),
             ("p0_lbounds", lstr), ("p0_ubounds", ustr),
-            ("Na", Na), ("gamma0_low", gamma0_range[0]),
+            ("Na", "NA" if Na is None else Na), ("gamma0_low", gamma0_range[0]),
             ("gamma0_high", gamma0_range[1]),
             ("mutation_ctrl_diploid", mut_ctrl),
             ("mutation_test_diploid", mut_test), ("mutratio", mutratio),

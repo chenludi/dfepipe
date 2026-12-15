@@ -110,6 +110,9 @@ mkdir -p "$log_dir"
 # silently pick up a different run key from the worker node's environment. -V
 # carries the rest of the exported environment (the site profile).
 job_env="REPO_DIR=${REPO_DIR},OUT=${OUT},FS_RUN=${FS_RUN},DEMO_RUN=${DEMO_RUN}"
+# The input mode decides where every stage finds its spectra; a job that fell
+# back to the default would look for bed-mode files that do not exist.
+job_env="${job_env},INPUT_MODE=${INPUT_MODE},INPUT_TABLE=${INPUT_TABLE}"
 job_env="${job_env},DEMO_MODEL=${DEMO_MODEL},CACHE_RUN=${CACHE_RUN}"
 job_env="${job_env},DFE_RUN=${DFE_RUN},DFE_PDF=${pdf}"
 # The worker turns h_rt into a deadline so run_dfe.sh can stop before a fit

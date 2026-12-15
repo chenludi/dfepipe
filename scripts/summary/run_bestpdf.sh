@@ -50,6 +50,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="${REPO_DIR:-$(dirname "$(dirname "$here")")}"
 # shellcheck source=../../config/pipeline.conf
 source "${REPO_DIR}/config/pipeline.conf"
+# shellcheck source=../input/inputs.sh
+source "${REPO_DIR}/scripts/input/inputs.sh"
 # shellcheck source=../../config/env.sh
 source "${REPO_DIR}/config/env.sh"
 
@@ -82,17 +84,19 @@ trap 'rm -rf "$tmp"' EXIT
 
 # No activate_conda: the standard library only, as run_summary.sh.
 python3 - "$tmp" "$in_tab" "$MODELSEL_TABLE" "$MODELSEL_PRIMARY" \
-         "$MODELSEL_SMALL_PRIMARY" "$MODELSEL_SMALL_L" "$DFE_BINS" <<'PY'
+         "$MODELSEL_SMALL_PRIMARY" "$MODELSEL_SMALL_L" "$(dfepipe_bins)" \
+         "$(dfepipe_bins_unit)" <<'PY'
 import csv
 import os
 import sys
 
 (tmpdir, in_tab, cut_table, primary, small_primary, small_l_arg,
- bins_arg) = sys.argv[1:8]
+ bins_arg, bins_unit) = sys.argv[1:9]
 small_l = float(small_l_arg)
 
+# bins_unit is "s", or "gamma" in INPUT_MODE=sfs; it must match run_summary.sh.
 edges = [float(b) for b in bins_arg.split()]
-BIN_LABELS = ["%s <= |s| < %s" % (edges[j], edges[j + 1])
+BIN_LABELS = ["%s <= |%s| < %s" % (edges[j], bins_unit, edges[j + 1])
               for j in range(len(edges) - 1)]
 NEUTRAL_DFE = [1.0] + [0.0] * (len(BIN_LABELS) - 1)
 
