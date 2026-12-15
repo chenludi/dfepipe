@@ -2,4 +2,4 @@ marker	gamma_s_low	gamma_s_high	gamma_lo	gamma_hi	gamma_pts	grids	note
 1	1e-6	0.5	NA	NA	300	1500 1520 1540	the standard cache; bounds are 2*s*Na
 meixi	NA	NA	0.00001	10000	901	3000 3020 3040	absolute bounds, not scaled by Na
 large	NA	NA	1e-7	10000	1001	5000 5020 5040	absolute bounds, not scaled by Na
-gamma1	NA	NA	1e-4	50000	400	1500 1520 1540	absolute gamma bounds for INPUT_MODE=sfs: independent of mu*L; |s| = 0.5 is inside it for any Na up to 50000
+abs_default	NA	NA	0.04	20000	300	1500 1520 1540	absolute gamma bounds, the INPUT_MODE=sfs default: marker 1's |s| 1e-6..0.5 at Na=20000, fixed so the cache does not depend on mu*L

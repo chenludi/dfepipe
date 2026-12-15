@@ -129,15 +129,14 @@ else
   exit 1
 fi
 # INPUT_MODE=sfs fits in gamma and converts to s afterwards, for whatever mu*L
-# is given then. A cache whose bounds were 2*s*Na would tie the fit to one mu*L,
-# and in that mode there is none: Na is NA.
-if [[ "$INPUT_MODE" == "sfs" && -z "$abs_lo" ]]; then
-  echo "run_cache: INPUT_MODE=sfs needs a marker with absolute gamma bounds" >&2
-  echo "      (gamma_lo/gamma_hi), so the cache does not depend on mu*L." >&2
-  echo "      '${CACHE_MARKER}' scales them by Na. Use CACHE_MARKER=gamma1, or" >&2
-  echo "      add a row to ${CACHE_MARKER_TABLE}." >&2
-  exit 1
-fi
+# is given then, so its default marker (abs_default) has absolute bounds. An |s|
+# marker such as 1 is an option there: its bounds need an Na, and that mode's
+# best_inference.txt has none (Na:NA), so it comes from NA_REF or from the
+# UL_TABLE row UL_REF (scripts/input/ref_na.py). That Na sets the bounds only;
+# the DFE is still reported in gamma.
+s_marker_sfs=0
+[[ "$INPUT_MODE" == "sfs" && -z "$abs_lo" ]] && s_marker_sfs=1
+
 [[ "$row_gamma_pts" != "NA" ]] && GAMMA_PTS="$row_gamma_pts"
 [[ "$row_grids"     != "NA" ]] && GRIDS="$row_grids"
 # From here on the resolved values are used under their lowercase names; the
@@ -149,7 +148,7 @@ grids="$GRIDS"
 # Everything resolvable is resolved before any GenerateCache starts: a typo in
 # the second bed must not surface ten hours in.
 run_dir_name="${DEMO_RUN}-${CACHE_MARKER}-${CACHE_RUN}"
-bases=(); demo_dirs=(); bestfits=(); nas=(); cache_dirs=()
+bases=(); demo_dirs=(); bestfits=(); nas=(); na_sources=(); cache_dirs=()
 for bed in "$@"; do
   base="$(basename "$bed" .bed)"
   d="${OUT}/demo/${base}/${FS_RUN}-${DEMO_MODEL}-${DEMO_RUN}"
@@ -165,7 +164,19 @@ for bed in "$@"; do
   na="$(awk -F: '/^Na:/ {print $2; exit}' "$best")"
   [[ -n "$key" ]] || { echo "run_cache: ${best} has no max_ll_key:" >&2; exit 1; }
   [[ -n "$na" ]] || { echo "run_cache: ${best} has no Na:" >&2; exit 1; }
-  # sfs mode writes Na:NA and its bounds are absolute, so Na is not used there.
+  na_source="best_inference"
+  if [[ "$s_marker_sfs" == "1" ]]; then
+    # sfs mode with an |s| marker: Na for the bounds from NA_REF or UL_TABLE.
+    ref="$(python3 "${REPO_DIR}/scripts/input/ref_na.py" --name "$base" \
+             --best "$best" --na-ref "${NA_REF:-}" \
+             --ul-table "${UL_TABLE:-}" --ul-ref "${UL_REF:-}")" || {
+      echo "run_cache: ${base}: marker '${CACHE_MARKER}' sets |s| bounds, which" >&2
+      echo "      need Na. Set NA_REF, or UL_TABLE (+ UL_REF), or use an absolute" >&2
+      echo "      marker such as abs_default." >&2
+      exit 1; }
+    na="${ref%%$'\t'*}"; na_source="${ref#*$'\t'}"
+  fi
+  # sfs mode with absolute bounds writes Na:NA, and Na is not used there.
   if [[ "$INPUT_MODE" == "sfs" && "$na" == "NA" ]]; then
     :
   elif ! awk -v n="$na" 'BEGIN {exit !(n + 0 > 0)}'; then
@@ -180,7 +191,7 @@ for bed in "$@"; do
     echo "      to is gone. Re-run the demo stage." >&2
     exit 1; }
 
-  bases+=("$base"); demo_dirs+=("$d"); bestfits+=("$fit"); nas+=("$na")
+  bases+=("$base"); demo_dirs+=("$d"); bestfits+=("$fit"); nas+=("$na"); na_sources+=("$na_source")
   cache_dirs+=("${OUT}/cache/${base}/${run_dir_name}")
 done
 
@@ -228,6 +239,7 @@ for i in "${!bases[@]}"; do
     echo "best_inference=${demo_dirs[$i]}/best_inference.txt"
     echo "demo_popt=${fit}"
     echo "Na=${na}"
+    echo "Na_source=${na_sources[$i]}"
     echo "gamma_lo=${gamma_lo}"
     echo "gamma_hi=${gamma_hi}"
     echo "gamma_pts=${gamma_pts}"

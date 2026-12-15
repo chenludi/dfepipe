@@ -1,7 +1,7 @@
 """Every worker must run its upstream gate unconditionally, before doing work.
 
 `worker_dfe.sh` had the gate nested inside its `if [[ "$DFE_PDF" == "neu" ]]`
-branch, and `run_all.sh:293` skips `neu`, so the branch was never taken from the
+branch, and `run_all.sh:339` skips `neu`, so the branch was never taken from the
 chain. The dfe array was therefore the only stage with no gate at all: on
 2026-10-01 a missing `check_cache.tsv` stopped `fitneu` and both `bestdfe` jobs
 while 347 fits ran happily against a cache nothing had verified.

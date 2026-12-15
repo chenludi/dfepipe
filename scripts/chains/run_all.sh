@@ -181,6 +181,9 @@ step() {
   [[ -n "${SKIP_GATE:-}" ]] && env="${env},SKIP_GATE=${SKIP_GATE}"
   [[ -n "${RESUME:-}" ]] && env="${env},RESUME=${RESUME}"
   [[ -n "${DFE_CACHE_FILE:-}" ]] && env="${env},DFE_CACHE_FILE=${DFE_CACHE_FILE}"
+  [[ -n "${NA_REF:-}" ]] && env="${env},NA_REF=${NA_REF}"
+  [[ -n "${UL_TABLE:-}" ]] && env="${env},UL_TABLE=${UL_TABLE}"
+  [[ -n "${UL_REF:-}" ]] && env="${env},UL_REF=${UL_REF}"
 
   if [[ "$dry" == "1" ]]; then
     note "$name" "qsub -N step_${name}_${SUMMARY_RUN}${hold:+ -hold_jid $hold} -- $*"
@@ -237,6 +240,9 @@ launch_next() {
   [[ -n "${SKIP_GATE:-}" ]] && env="${env},SKIP_GATE=${SKIP_GATE}"
   [[ -n "${RESUME:-}" ]] && env="${env},RESUME=${RESUME}"
   [[ -n "${DFE_CACHE_FILE:-}" ]] && env="${env},DFE_CACHE_FILE=${DFE_CACHE_FILE}"
+  [[ -n "${NA_REF:-}" ]] && env="${env},NA_REF=${NA_REF}"
+  [[ -n "${UL_TABLE:-}" ]] && env="${env},UL_TABLE=${UL_TABLE}"
+  [[ -n "${UL_REF:-}" ]] && env="${env},UL_REF=${UL_REF}"
 
   if [[ "$dry" == "1" ]]; then
     note "launch:${nextfrom}" "qsub -N chain_${nextfrom}_${SUMMARY_RUN} -hold_jid ${hold} -- run_all.sh FROM=${nextfrom}"

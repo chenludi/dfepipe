@@ -35,7 +35,7 @@ the ratio is Σμ over each class's sites instead.
 
 ```bash
 source config/profiles/<yoursite>.conf
-export INPUT_MODE=sfs INPUT_TABLE=/path/to/inputs.tsv CACHE_MARKER=gamma1
+export INPUT_MODE=sfs INPUT_TABLE=/path/to/inputs.tsv     # CACHE_MARKER defaults to abs_default
 export FS_RUN=in_261215 DEMO_RUN=demo_261215 CACHE_RUN=cache_261215 \
        DFE_RUN=dfe_261215 SUMMARY_RUN=sum_261215
 
@@ -50,7 +50,7 @@ not needed. The chain is
 input     one job     copy each row's spectra in, record them, check them
 demo      array       the demographic fits to neutral.fs
 bestdemo  one job     the winning demography
-cache     array       expected spectra over gamma, absolute bounds
+cache     array       expected spectra over gamma (abs_default unless you pick another marker)
 fitneu / dfe / bestdfe / summary / bestpdf    as in a bed run
 ```
 
@@ -62,10 +62,8 @@ The DFE is reported in **gamma = 2·Na·s**, with Na the reference size of the
 fitted demographic model and s the heterozygote's selection coefficient (dadi's
 convention: `docs/references/dadi_gamma.md`). Concretely:
 
-- the cache uses a marker with absolute gamma bounds. `CACHE_MARKER=gamma1`
-  (`config/cache_markers.tsv`) spans |gamma| 1e-4 to 50000, which contains
-  |s| = 0.5 for any Na up to 50000. A marker that scales its bounds by Na is
-  refused in this mode, because there is no Na
+- the cache's gamma range comes from a marker in `config/cache_markers.tsv`:
+  see "Choosing the gamma range" below
 - the starting-point grid keeps combinations whose mean shape·scale lies inside
   the cache's own |gamma| span, read from the cache, where a bed run uses
   2e-6·Na to Na
@@ -74,6 +72,31 @@ convention: `docs/references/dadi_gamma.md`). Concretely:
 - the discretised DFE uses `DFE_BINS_GAMMA` (|gamma|), labelled `|gamma|`
 - `sumdfe.tsv` has one row per dataset, `outputbase` = the name, `u`, `l`,
   `ul` as NA, and an extra `ratio` column
+
+## Choosing the gamma range
+
+By default the cache uses absolute gamma bounds, so it needs no Na and does not
+depend on μ·L. Pick the marker for the population:
+
+| `CACHE_MARKER` | \|gamma\| range | points | grids | use for |
+|---|---|---|---|---|
+| `abs_default` (default) | 0.04 – 20000 | 300 | 1500 1520 1540 | human data: marker `1`'s \|s\| 1e-6 – 0.5 at Na = 20000 |
+| `meixi` | 1e-5 – 10000 | 901 | 3000 3020 3040 | species with a small effective population size |
+| `large` | 1e-7 – 10000 | 1001 | 5000 5020 5040 | more extreme populations |
+
+`meixi` and `large` cost much more cache time (larger grids, more points).
+
+**Option: an |s| range.** `CACHE_MARKER=1` (|s| 1e-6 – 0.5, bounds 2·s·Na) works
+in this mode too, given an Na for the bounds:
+
+- `NA_REF=<Na>`, which wins if set, or
+- `UL_TABLE=<ul.tsv>` (below), Na = θ_neutral / (4 · μ · L_neutral) from the row
+  for each dataset; `UL_REF=<label>` picks the row when a dataset has several.
+
+Without either the cache stage stops and says so. The Na used and where it came
+from are in the cache's `spec.txt` (`Na=`, `Na_source=`). It sets the bounds
+only: the DFE is still reported in gamma, and converted to s as below. At
+another μ·L the |s| range the cache covers shifts by Na_ref / Na.
 
 ## The DFE in s: afterwards, for any μ·L, without refitting
 
@@ -87,7 +110,7 @@ so s is proportional to μ·L_neutral. `scripts/summary/run_scale_s.sh` applies
 this to a finished run:
 
 ```bash
-bash scripts/summary/run_scale_s.sh mu_range.tsv
+bash scripts/summary/run_scale_s.sh mu_range.tsv     # or set UL_TABLE and give no argument
 ```
 
 with `mu_range.tsv` tab-separated, `name  mu  L_neutral  [label]`, as many rows

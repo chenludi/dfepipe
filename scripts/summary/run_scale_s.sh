@@ -1,7 +1,7 @@
 #!/bin/bash
 # INPUT_MODE=sfs only: the DFE in s, for one or more mu*L, from a finished run.
 #
-#   bash scripts/summary/run_scale_s.sh <ul_table.tsv>
+#   bash scripts/summary/run_scale_s.sh [ul_table.tsv]     (default: $UL_TABLE)
 #
 # <ul_table.tsv> is tab-separated with a header:  name  mu  L_neutral  [label]
 # one row per (dataset, mu, L_neutral) to convert; several rows per dataset give
@@ -32,11 +32,14 @@ source "${REPO_DIR}/config/pipeline.conf"
   echo "      the DFE in s, through its own mutation tables." >&2
   exit 2; }
 
-if [[ $# -ne 1 ]]; then
-  echo "usage: run_scale_s.sh <ul_table.tsv>" >&2
+if [[ $# -gt 1 ]]; then
+  echo "usage: run_scale_s.sh [ul_table.tsv]   (default: \$UL_TABLE)" >&2
   exit 2
 fi
-ul_table="$1"
+ul_table="${1:-${UL_TABLE:-}}"
+[[ -n "$ul_table" ]] || {
+  echo "run_scale_s: give a ul table (name mu L_neutral [label]) or set UL_TABLE" >&2
+  exit 2; }
 [[ -s "$ul_table" ]] || { echo "run_scale_s: no such table: ${ul_table}" >&2; exit 1; }
 
 d="${OUT}/summary/${SUMMARY_RUN}"

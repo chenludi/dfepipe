@@ -195,10 +195,10 @@ def dry(tmp_path, names, **extra):
                      "d1\t/x/syn.fs\t/x/mis.fs\t2.3\n")
     env = dict(os.environ, OUT=str(tmp_path / "out"), INPUT_MODE="sfs",
                INPUT_TABLE=str(table), FS_RUN="f1", DEMO_RUN="d1",
-               CACHE_RUN="c1", CACHE_MARKER="gamma1", DFE_RUN="x1",
+               CACHE_RUN="c1", DFE_RUN="x1",
                SUMMARY_RUN="s1", DRY_RUN="1")
-    env.pop("PREP_RUN", None)
-    env.pop("REFS_DIR", None)
+    for k in ("PREP_RUN", "REFS_DIR", "CACHE_MARKER", "NA_REF", "UL_TABLE", "UL_REF"):
+        env.pop(k, None)
     env.update(extra)
     return subprocess.run(["bash", str(CHAIN)] + list(names),
                           capture_output=True, text=True, env=env)
@@ -290,3 +290,134 @@ def test_neugamma_puts_pneu_in_the_first_s_bin():
     r = rows[0]
     assert r[labels[0]] + r[labels[1]] == pytest.approx(1.0)
     assert r[labels[0]] >= 0.3
+
+
+# ------------------------------------------------------ gamma range / ref Na --
+
+ref_na = _load("ref_na", ROOT / "scripts" / "input" / "ref_na.py")
+RUN_CACHE = ROOT / "scripts" / "cache" / "run_cache.sh"
+MARKERS = ROOT / "config" / "cache_markers.tsv"
+
+
+def test_marker_table_ranges():
+    rows = {r["marker"]: r for r in csv.DictReader(open(MARKERS), delimiter="\t")}
+    assert "gamma1" not in rows
+    a = rows["abs_default"]
+    assert (a["gamma_lo"], a["gamma_hi"], a["gamma_pts"], a["grids"]) == \
+        ("0.04", "20000", "300", "1500 1520 1540")
+    # abs_default is marker 1's |s| range at Na = 20000
+    one = rows["1"]
+    assert 2 * float(one["gamma_s_low"]) * 20000 == pytest.approx(0.04)
+    assert 2 * float(one["gamma_s_high"]) * 20000 == pytest.approx(20000)
+    assert one["gamma_pts"] == a["gamma_pts"] and one["grids"] == a["grids"]
+    # meixi and large unchanged
+    assert (rows["meixi"]["gamma_lo"], rows["meixi"]["gamma_hi"]) == ("0.00001", "10000")
+    assert (rows["large"]["gamma_lo"], rows["large"]["gamma_hi"]) == ("1e-7", "10000")
+
+
+@pytest.mark.parametrize("mode,marker", [("bed", "1"), ("sfs", "abs_default")])
+def test_default_marker_per_mode(tmp_path, mode, marker):
+    env = dict(os.environ, INPUT_MODE=mode, REFS_DIR=str(tmp_path), OUT=str(tmp_path))
+    env.pop("CACHE_MARKER", None)
+    r = subprocess.run(["bash", "-c", 'source "$1" && echo "$CACHE_MARKER"', "_",
+                        str(ROOT / "config" / "pipeline.conf")],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().splitlines()[-1] == marker
+
+
+def _best(tmp_path, theta=4000.0):
+    p = tmp_path / "best_inference.txt"
+    p.write_text("max_ll_key:k1\ntheta:%s\nNa:NA\n" % theta)
+    return p
+
+
+def _ul(tmp_path, rows):
+    p = tmp_path / "ul.tsv"
+    p.write_text("name\tmu\tL_neutral\tlabel\n" +
+                 "".join("\t".join(map(str, r)) + "\n" for r in rows))
+    return p
+
+
+def test_ref_na_given_na_wins(tmp_path):
+    ul = _ul(tmp_path, [("d1", 1e-8, 1e6, "a")])
+    assert ref_na.ref_na("d1", _best(tmp_path), "20000", ul, "a") == (20000.0, "NA_REF")
+
+
+def test_ref_na_from_ul_table(tmp_path):
+    ul = _ul(tmp_path, [("d1", 1e-8, 1e6, "low"), ("d1", 2e-8, 1e6, "high"),
+                        ("d2", 1e-8, 5e5, "x")])
+    best = _best(tmp_path, theta=4000.0)
+    na, src = ref_na.ref_na("d1", best, "", ul, "high")
+    assert na == pytest.approx(4000.0 / (4 * 2e-8 * 1e6))
+    assert src.endswith("label=high")
+    # one row for the name: no label needed
+    assert ref_na.ref_na("d2", best, "", ul, "")[0] == pytest.approx(4000.0 / (4 * 1e-8 * 5e5))
+
+
+@pytest.mark.parametrize("na_ref,ul,label", [
+    ("", None, ""),           # nothing given
+    ("", "ul", ""),           # two rows for d1, no label
+    ("", "ul", "nope"),       # label not there
+    ("-5", None, ""),         # bad Na
+])
+def test_ref_na_refuses(tmp_path, na_ref, ul, label):
+    table = _ul(tmp_path, [("d1", 1e-8, 1e6, "low"), ("d1", 2e-8, 1e6, "high")])
+    with pytest.raises(ValueError):
+        ref_na.ref_na("d1", _best(tmp_path), na_ref, table if ul else "", label)
+
+
+def _cache_dry(tmp_path, **extra):
+    out = tmp_path / "out"
+    d = out / "demo" / "d1" / "f1-three_epoch-dm1"
+    d.mkdir(parents=True)
+    (d / "best_inference.txt").write_text("max_ll_key:k1\ntheta:4000\nNa:NA\n")
+    (d / "d1.k1.InferDM.bestfits").write_text("x\n")
+    env = dict(os.environ, OUT=str(out), INPUT_MODE="sfs", FS_RUN="f1",
+               DEMO_RUN="dm1", DEMO_MODEL="three_epoch", CACHE_RUN="c1",
+               DRY_RUN="1")
+    for k in ("CACHE_MARKER", "NA_REF", "UL_TABLE", "UL_REF", "REFS_DIR"):
+        env.pop(k, None)
+    env.update(extra)
+    r = subprocess.run(["bash", str(RUN_CACHE), "d1"], capture_output=True,
+                       text=True, env=env)
+    return r, out / "cache" / "d1"
+
+
+def _spec(cache_root):
+    spec = next(cache_root.glob("*/spec.txt"))
+    return dict(l.split("=", 1) for l in spec.read_text().splitlines() if "=" in l)
+
+
+def test_cache_sfs_default_is_abs_default(tmp_path):
+    r, root = _cache_dry(tmp_path)
+    assert r.returncode == 0, r.stderr
+    s = _spec(root)
+    assert (s["CACHE_MARKER"], s["gamma_lo"], s["gamma_hi"], s["gamma_pts"]) == \
+        ("abs_default", "0.04", "20000", "300")
+    assert s["Na"] == "NA"
+
+
+def test_cache_sfs_s_marker_with_na_ref(tmp_path):
+    r, root = _cache_dry(tmp_path, CACHE_MARKER="1", NA_REF="20000")
+    assert r.returncode == 0, r.stderr
+    s = _spec(root)
+    assert float(s["gamma_lo"]) == pytest.approx(0.04)
+    assert float(s["gamma_hi"]) == pytest.approx(20000)
+    assert s["Na_source"] == "NA_REF"
+
+
+def test_cache_sfs_s_marker_from_ul_table(tmp_path):
+    ul = _ul(tmp_path, [("d1", 1e-8, 1e6, "ref")])
+    r, root = _cache_dry(tmp_path, CACHE_MARKER="1", UL_TABLE=str(ul))
+    assert r.returncode == 0, r.stderr
+    s = _spec(root)
+    na = 4000 / (4 * 1e-8 * 1e6)
+    assert float(s["Na"]) == pytest.approx(na)
+    assert float(s["gamma_hi"]) == pytest.approx(2 * 0.5 * na)
+
+
+def test_cache_sfs_s_marker_without_na_stops(tmp_path):
+    r, _ = _cache_dry(tmp_path, CACHE_MARKER="1")
+    assert r.returncode != 0
+    assert "NA_REF" in r.stderr

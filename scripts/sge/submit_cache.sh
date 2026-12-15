@@ -94,6 +94,10 @@ job_env="${job_env},INPUT_MODE=${INPUT_MODE},INPUT_TABLE=${INPUT_TABLE}"
 job_env="${job_env},DEMO_MODEL=${DEMO_MODEL},CACHE_RUN=${CACHE_RUN}"
 job_env="${job_env},CACHE_MARKER=${CACHE_MARKER}"
 job_env="${job_env},CACHE_BEDS=${beds[*]}"
+# sfs mode with an |s| cache marker: where the cache's Na comes from.
+[[ -n "${NA_REF:-}" ]] && job_env="${job_env},NA_REF=${NA_REF}"
+[[ -n "${UL_TABLE:-}" ]] && job_env="${job_env},UL_TABLE=${UL_TABLE}"
+[[ -n "${UL_REF:-}" ]] && job_env="${job_env},UL_REF=${UL_REF}"
 # The chain sets these; a stage submitted by hand leaves them unset and
 # no gate runs. scripts/sge/gate_upstream.sh
 [[ -n "${GATE_FILES:-}" ]] && job_env="${job_env},GATE_FILES=${GATE_FILES}"
