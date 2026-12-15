@@ -168,10 +168,31 @@ def test_run_input_copies_records_and_refuses_a_change(tmp_path):
     r = run_input(tmp_path, table, ["d1"])
     assert r.returncode != 0 and "different inputs" in r.stderr
     assert (d / "neutral.fs").read_text() == FOLDED      # left alone
+    # and the gate file says FAIL, so demo does not run on the old copy
+    check = (tmp_path / "out" / "input" / "check_input.f1.tsv").read_text()
+    assert "\nd1\tFAIL" in check and "refused" in check
 
     r = run_input(tmp_path, table, ["d1"], FORCE="1")
     assert r.returncode == 0
     assert "601" in (d / "neutral.fs").read_text()
+
+
+def test_run_input_refuses_a_relative_path(tmp_path):
+    table = tmp_path / "in.tsv"
+    table.write_text("name\tneutral_fs\tselected_fs\tratio\n"
+                     "d1\tsyn.fs\t/x/mis.fs\t2.3\n")
+    r = run_input(tmp_path, table, ["d1"])
+    assert r.returncode != 0 and "absolute path" in r.stderr
+
+
+def test_run_input_missing_spectrum_fails_the_gate(tmp_path):
+    table = tmp_path / "in.tsv"
+    table.write_text("name\tneutral_fs\tselected_fs\tratio\n"
+                     "d1\t/no/syn.fs\t/no/mis.fs\t2.3\n")
+    r = run_input(tmp_path, table, ["d1"])
+    assert r.returncode != 0
+    check = (tmp_path / "out" / "input" / "check_input.f1.tsv").read_text()
+    assert "\nd1\tFAIL" in check
 
 
 def test_run_input_rejects_an_unknown_name(tmp_path):
@@ -196,12 +217,30 @@ def dry(tmp_path, names, **extra):
     env = dict(os.environ, OUT=str(tmp_path / "out"), INPUT_MODE="sfs",
                INPUT_TABLE=str(table), FS_RUN="f1", DEMO_RUN="d1",
                CACHE_RUN="c1", DFE_RUN="x1",
-               SUMMARY_RUN="s1", DRY_RUN="1")
+               SUMMARY_RUN="s1", DRY_RUN="1", DEMO_P0_DIR=str(tmp_path))
     for k in ("PREP_RUN", "REFS_DIR", "CACHE_MARKER", "NA_REF", "UL_TABLE", "UL_REF"):
         env.pop(k, None)
     env.update(extra)
     return subprocess.run(["bash", str(CHAIN)] + list(names),
                           capture_output=True, text=True, env=env)
+
+
+def test_chain_sfs_stops_without_a_demo_grid(tmp_path):
+    r = dry(tmp_path, ["d1"], DEMO_P0_DIR=str(tmp_path / "missing"))
+    assert r.returncode != 0 and "DEMO_P0_DIR" in r.stderr
+    # FROM=dfe does not need it
+    r = dry(tmp_path, ["d1"], DEMO_P0_DIR=str(tmp_path / "missing"), FROM="dfe")
+    assert r.returncode == 0, r.stderr
+
+
+def test_chain_finds_name_by_header(tmp_path):
+    table = tmp_path / "in2.tsv"
+    table.write_text("ratio\tname\tneutral_fs\tselected_fs\n"
+                     "2.3\td1\t/x/syn.fs\t/x/mis.fs\n")
+    r = dry(tmp_path, ["d1"], INPUT_TABLE=str(table))
+    assert r.returncode == 0, r.stderr
+    r = dry(tmp_path, ["2.3"], INPUT_TABLE=str(table))
+    assert r.returncode != 0
 
 
 def order(r):

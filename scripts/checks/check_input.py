@@ -155,11 +155,23 @@ def main(argv=None):
     ap.add_argument("--fs-run", required=True)
     ap.add_argument("--projection", type=int, required=True)
     ap.add_argument("--min-snps", type=int, required=True)
+    ap.add_argument("--refused", action="append", default=[], metavar="NAME",
+                    help="a name run_input.sh did not take in (missing source, or "
+                         "different from what is already there): FAIL whatever "
+                         "copy sits in its directory, so no stage runs on it")
     ap.add_argument("names", nargs="+")
     a = ap.parse_args(argv)
 
-    rows = [check_dataset(n, os.path.join(a.out, n, a.fs_run), a.projection,
-                          a.min_snps) for n in a.names]
+    rows = []
+    for n in a.names:
+        r = check_dataset(n, os.path.join(a.out, n, a.fs_run), a.projection,
+                          a.min_snps)
+        if n in a.refused:
+            r["status"] = "FAIL"
+            r["reason"] = ("run_input refused this input (see its log); any copy "
+                           "here is not the one the table names")
+        rows.append(r)
+    os.makedirs(a.out, exist_ok=True)   # nothing taken in yet when every input failed
     path = os.path.join(a.out, "check_input.%s.tsv" % a.fs_run)
     write_check(path, rows)
     for r in rows:

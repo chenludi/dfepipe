@@ -43,8 +43,12 @@ DRY_RUN=1 bash scripts/chains/run_all.sh AFR_nonSD AFR_dup    # always, first
 bash scripts/chains/run_all.sh AFR_nonSD AFR_dup
 ```
 
-The arguments are dataset names from the table. `PREP_RUN` and `REFS_DIR` are
-not needed. The chain is
+The arguments are dataset names from the table. `PREP_RUN` is not needed.
+`REFS_DIR` is needed only for the demo stage's starting-point grid,
+`DEMO_P0_DIR` (default `$REFS_DIR/dadi_initialparams/<DEMO_MODEL>_<DEMO_P0_SET>`):
+set either one, or the chain stops before submitting anything. Give the spectra
+in the input table as absolute paths: the input job copies them from its own
+working directory. The chain is
 
 ```
 input     one job     copy each row's spectra in, record them, check them

@@ -98,11 +98,24 @@ if [[ "$INPUT_MODE" == "sfs" ]]; then
   # a name it cannot find fails that step, and the demo gate stops the rest.
   : "${INPUT_TABLE:?INPUT_TABLE not set: the table of spectra to take in}"
   [[ -s "$INPUT_TABLE" ]] || { echo "run_all: no INPUT_TABLE: ${INPUT_TABLE}" >&2; exit 1; }
-  for name in "$@"; do
-    awk -F'\t' -v n="$name" 'NR > 1 && $1 == n {f = 1} END {exit !f}' "$INPUT_TABLE" || {
-      echo "run_all: '${name}' is not a name in ${INPUT_TABLE}" >&2; exit 1; }
-    beds+=("$name")
-  done
+  # The `name` column is found by header, as run_input.sh does. Names are
+  # space-split into job lists later, so a space or comma is refused here.
+  python3 - "$INPUT_TABLE" "$@" <<'PY' || exit 1
+import csv, sys
+table, names = sys.argv[1], sys.argv[2:]
+with open(table) as fh:
+    rd = csv.DictReader((ln for ln in fh if ln.strip() and not ln.startswith("#")),
+                        delimiter="\t")
+    if "name" not in (rd.fieldnames or []):
+        sys.exit("run_all: %s has no 'name' column" % table)
+    have = {(r["name"] or "").strip() for r in rd}
+for n in names:
+    if n not in have:
+        sys.exit("run_all: '%s' is not a name in %s" % (n, table))
+    if any(c in n for c in " ,\t/"):
+        sys.exit("run_all: '%s': a name cannot contain a space, comma, tab or /" % n)
+PY
+  beds=("$@")
   STAGES=(input demo cache dfe summary)
 else
   # Resolved while the caller's $PWD still means something: the jobs run elsewhere.
@@ -139,6 +152,17 @@ want() {
   done
   return 1
 }
+
+# sfs mode has no REFS_DIR requirement, but the demo stage still needs its grid
+# of starting points, which pipeline.conf places under REFS_DIR by default. Stop
+# here rather than let submit_demo fail inside a job and every later stage fail
+# after it.
+if [[ "$INPUT_MODE" == "sfs" ]] && want demo && [[ ! -d "$DEMO_P0_DIR" ]]; then
+  echo "run_all: DEMO_P0_DIR is not a directory: '${DEMO_P0_DIR}'" >&2
+  echo "      The demo stage needs its starting-point grid. Set REFS_DIR (the grid" >&2
+  echo "      is REFS_DIR/dadi_initialparams/<DEMO_MODEL>_<DEMO_P0_SET>) or DEMO_P0_DIR." >&2
+  exit 1
+fi
 
 log_dir="${OUT}/chains/${SUMMARY_RUN}"
 # A dry run must leave the filesystem alone.

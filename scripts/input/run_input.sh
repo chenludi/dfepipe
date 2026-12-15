@@ -84,15 +84,21 @@ for n in names:
     if "/" in n or n in (".", ".."):
         sys.exit("run_input: '%s' cannot be a directory name" % n)
     r = seen[n]
+    for col in ("neutral_fs", "selected_fs"):
+        if not r[col].strip().startswith("/"):
+            sys.exit("run_input: '%s': %s must be an absolute path, not %r"
+                     % (n, col, r[col].strip()))
     print("\t".join([n, r["neutral_fs"].strip(), r["selected_fs"].strip(),
                      r["ratio"].strip(), (r.get("note") or "").strip()]))
 PY
 )"
 
 failed=0
+refused=()     # names not taken in: check_input.py marks them FAIL, so the gate stops
 while IFS=$'\t' read -r name neu sel ratio note; do
   for f in "$neu" "$sel"; do
-    [[ -s "$f" ]] || { echo "run_input: ${name}: no such spectrum: ${f}" >&2; failed=1; continue 2; }
+    [[ -s "$f" ]] || { echo "run_input: ${name}: no such spectrum: ${f}" >&2
+                       failed=1; refused+=(--refused "$name"); continue 2; }
   done
   dfepipe_inputs "$name"
   if [[ -d "$IN_DIR" && "${FORCE:-0}" != "1" ]]; then
@@ -104,6 +110,7 @@ while IFS=$'\t' read -r name neu sel ratio note; do
     echo "run_input: ${name}: ${IN_DIR} holds different inputs." >&2
     echo "      A changed input is a new FS_RUN; FORCE=1 replaces it." >&2
     failed=1
+    refused+=(--refused "$name")
     continue
   fi
   mkdir -p "$IN_DIR"
@@ -124,7 +131,8 @@ done <<< "$rows"
 
 if ! python3 "${REPO_DIR}/scripts/checks/check_input.py" \
        --out "${OUT}/input" --fs-run "$FS_RUN" \
-       --projection "$PROJECTION" --min-snps "$MIN_SNPS" "$@"; then
+       --projection "$PROJECTION" --min-snps "$MIN_SNPS" \
+       ${refused[@]+"${refused[@]}"} "$@"; then
   failed=1
 fi
 exit "$failed"
