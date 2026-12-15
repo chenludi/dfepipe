@@ -1,5 +1,8 @@
 # Starting from your own spectra: INPUT_MODE=sfs
 
+For coding gene sets, `docs/CODING.md` builds these spectra and the input
+table from one VCF per class and a gene table.
+
 The default route (`INPUT_MODE=bed`) builds everything from a noncoding bed:
 local neutral controls, their spectra, and the mutational target of each from
 Roulette rates. `INPUT_MODE=sfs` skips that and starts from spectra you made
@@ -94,7 +97,7 @@ depend on μ·L. Pick the marker for the population:
 in this mode too, given an Na for the bounds:
 
 - `NA_REF=<Na>`, which wins if set, or
-- `UL_TABLE=<ul.tsv>` (below), Na = θ_neutral / (4 · μ · L_neutral) from the row
+- `UL_TABLE=<ul.tsv>` (below), Na = θ_neutral / (4 · uL_neutral) from the row
   for each dataset; `UL_REF=<label>` picks the row when a dataset has several.
 
 Without either the cache stage stops and says so. The Na used and where it came
@@ -117,8 +120,9 @@ this to a finished run:
 bash scripts/summary/run_scale_s.sh mu_range.tsv     # or set UL_TABLE and give no argument
 ```
 
-with `mu_range.tsv` tab-separated, `name  mu  L_neutral  [label]`, as many rows
-per dataset as values to try. It writes
+with `mu_range.tsv` tab-separated, `name  uL_neutral  [label]` (uL_neutral =
+μ·L_neutral, or Σμ_i for per-site rates, per haploid per generation), or the
+older `name  mu  L_neutral  [label]`; as many rows per dataset as values to try. It writes
 `$OUT/summary/<SUMMARY_RUN>/scale_s.mu_range.tsv`: per row Na, the scale in s,
 the mean |s| of the gamma part, and the DFE binned in `DFE_BINS` (|s|) by the
 same rule `run_bestdfe.sh` uses. Converting the published ELS gamma fit back

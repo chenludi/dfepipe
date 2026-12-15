@@ -12,7 +12,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = [ROOT / "AGENTS.md", ROOT / "docs" / "PIPELINE.md",
-        ROOT / "docs" / "INPUT_SFS.md"]
+        ROOT / "docs" / "INPUT_SFS.md", ROOT / "docs" / "CODING.md"]
 
 
 def existing_docs():

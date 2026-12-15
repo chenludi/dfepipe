@@ -22,8 +22,10 @@ with pneu added to the first bin.
 What this cannot do: a different *definition* of L_selected or L_neutral changes
 the ratio the fit was made with, and that is a new fit, not a rescaling.
 
---ul-table is tab-separated with a header:  name  mu  L_neutral  [label]
-Several rows per name give the DFE in s over a range of mu (or of L_neutral).
+--ul-table is tab-separated with a header:  name  uL_neutral  [label]
+(uL_neutral = mu*L_neutral, or sum(mu_i), per haploid per generation), or the
+older  name  mu  L_neutral  [label].  Several rows per name give the DFE in s
+over a range of mutational targets.
 """
 import argparse
 import csv
@@ -73,6 +75,26 @@ def na_from(theta, mu, l_neutral):
     return theta / (4.0 * mu * l_neutral)
 
 
+def ul_of(u):
+    """(mu, L_neutral, uL_neutral) from a ul-table row.
+
+    uL_neutral (per haploid per generation: mu*L, or sum(mu_i) for per-site
+    rates) is used when given; otherwise mu * L_neutral. mu and L_neutral come
+    back as None when only uL_neutral was given.
+    """
+    raw = (u.get("uL_neutral") or "").strip()
+    if raw:
+        ul = num(raw)
+        if ul is None or ul <= 0:
+            raise ValueError("uL_neutral=%r must be positive" % raw)
+        return None, None, ul
+    mu, l_neu = num(u.get("mu")), num(u.get("L_neutral"))
+    if mu is None or mu <= 0 or l_neu is None or l_neu <= 0:
+        raise ValueError("needs uL_neutral, or mu=%r and L_neutral=%r both positive"
+                         % (u.get("mu"), u.get("L_neutral")))
+    return mu, l_neu, mu * l_neu
+
+
 def s_bins(shape, scale_s, pneu, edges):
     """Proportion of mutations per |s| bin, as run_bestdfe.sh discretises."""
     cdf = [gamma_dist.cdf(e, shape, 0, scale=scale_s) for e in edges]
@@ -89,16 +111,16 @@ def rows_for(sumdfe, thetas, ul_rows, edges, chosen=None):
     out = []
     for u in ul_rows:
         name = u["name"].strip()
-        mu, l_neu = num(u.get("mu")), num(u.get("L_neutral"))
         if name not in by_name:
             die("'%s' from the ul table has no row in sumdfe.tsv" % name)
-        if mu is None or mu <= 0 or l_neu is None or l_neu <= 0:
-            die("'%s': mu=%r and L_neutral=%r must both be positive"
-                % (name, u.get("mu"), u.get("L_neutral")))
+        try:
+            mu, l_neu, ul = ul_of(u)
+        except ValueError as e:
+            die("'%s': %s" % (name, e))
         theta = thetas.get(name)
         if theta is None:
             die("'%s': no theta in its best_inference.txt" % name)
-        na = na_from(theta, mu, l_neu)
+        na = theta / (4.0 * ul)
         row_in = by_name[name]
         for pdf, params in PDF_PARAMS.items():
             vals = {p: num(row_in.get("%s_%s" % (pdf, p))) for p in params}
@@ -108,7 +130,8 @@ def rows_for(sumdfe, thetas, ul_rows, edges, chosen=None):
             scale_s = vals["scale"] / (2 * na)
             row = {
                 "name": name, "label": (u.get("label") or "").strip() or "NA",
-                "mu": mu, "L_neutral": l_neu, "ul_neutral": mu * l_neu,
+                "mu": "NA" if mu is None else mu,
+                "L_neutral": "NA" if l_neu is None else l_neu, "ul_neutral": ul,
                 "theta_neutral": theta, "Na": na, "pdf": pdf,
                 "chosen_pdf": (chosen or {}).get(name, "NA"),
                 "ll": row_in.get("ll_%s" % pdf, "NA"),
@@ -151,9 +174,12 @@ def main(argv=None):
         die("--bins needs at least two edges")
     sumdfe = read_tsv(a.sumdfe)
     ul_rows = read_tsv(a.ul_table)
-    for col in ("name", "mu", "L_neutral"):
-        if ul_rows and col not in ul_rows[0]:
-            die("%s has no '%s' column" % (a.ul_table, col))
+    if ul_rows:
+        cols = set(ul_rows[0])
+        if "name" not in cols or not ("uL_neutral" in cols
+                                      or {"mu", "L_neutral"} <= cols):
+            die("%s needs a 'name' column and 'uL_neutral', or 'mu' and "
+                "'L_neutral'" % a.ul_table)
     thetas = {}
     for u in ul_rows:
         name = u["name"].strip()

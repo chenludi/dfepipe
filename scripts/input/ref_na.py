@@ -6,8 +6,8 @@
 
 Prints one line, `<Na>\t<source>`. A given --na-ref wins. Otherwise the
 --ul-table row for --name whose label is --ul-ref (or the name's only row when
---ul-ref is empty) gives Na = theta_neutral / (4 * mu * L_neutral), theta from
---best. This Na sets the cache's gamma bounds (2*s*Na) and nothing else: the DFE
+--ul-ref is empty) gives Na = theta_neutral / (4 * uL_neutral), uL_neutral
+given directly or as mu * L_neutral, theta from --best. This Na sets the cache's gamma bounds (2*s*Na) and nothing else: the DFE
 is still fitted and reported in gamma, and run_scale_s.sh converts it to s for
 any mu*L afterwards.
 """
@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "summary"))
-from scale_s import na_from, num, read_theta, read_tsv  # noqa: E402
+from scale_s import num, read_theta, read_tsv, ul_of  # noqa: E402
 
 
 def die(msg):
@@ -43,15 +43,15 @@ def ref_na(name, best, na_ref="", ul_table="", ul_ref=""):
                          % (ul_table, len(rows), name,
                             " and label '%s'" % ul_ref if ul_ref else
                             " (set UL_REF to pick one)"))
-    mu, l_neu = num(rows[0].get("mu")), num(rows[0].get("L_neutral"))
-    if mu is None or mu <= 0 or l_neu is None or l_neu <= 0:
-        raise ValueError("'%s': mu=%r and L_neutral=%r must both be positive"
-                         % (name, rows[0].get("mu"), rows[0].get("L_neutral")))
+    try:
+        _mu, _l, ul = ul_of(rows[0])
+    except ValueError as e:
+        raise ValueError("'%s': %s" % (name, e))
     theta = read_theta(best)
     if theta is None:
         raise ValueError("no theta in %s" % best)
     label = (rows[0].get("label") or "").strip() or "NA"
-    return na_from(theta, mu, l_neu), "UL_TABLE:%s:label=%s" % (ul_table, label)
+    return theta / (4.0 * ul), "UL_TABLE:%s:label=%s" % (ul_table, label)
 
 
 def main(argv=None):

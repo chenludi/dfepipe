@@ -47,6 +47,8 @@ themselves - a neutral one (e.g. synonymous) and a selected one (e.g. missense)
 - with the ratio of their mutational targets, and prep and sfs are replaced by
 one input step. The DFE then comes out in gamma = 2·Na·s and is converted to s
 afterwards, for any mutation rate, without refitting. `docs/INPUT_SFS.md`.
+For coding gene sets, `scripts/coding/run_coding.sh` builds those spectra and
+the input table from one VCF per class and a gene table: `docs/CODING.md`.
 
 ---
 
@@ -393,6 +395,7 @@ README.md              the front page: what this is, what it needs, how to run i
 AGENTS.md              this file
 docs/PIPELINE.md       per-stage detail: inputs, outputs, what each check means
 docs/INPUT_SFS.md      INPUT_MODE=sfs: your own spectra in, DFE in gamma, s afterwards
+docs/CODING.md         gene sets + nonsyn/syn VCFs -> the spectra and input table for sfs mode
 docs/io_schematic.*    what each stage reads and writes, and where it lands
 docs/pipeline_schematic.*  the same pipeline as jobs: one box per qsub
 examples/              one worked run, with the small outputs to compare against
