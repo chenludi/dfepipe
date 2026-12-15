@@ -237,7 +237,8 @@ def table_rows(rows, has_ul, names, root, fs_run, ratio):
 def write_tsv(path, cols, rows):
     tmp = path + ".tmp"
     with open(tmp, "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=cols, delimiter="\t", lineterminator="\n")
+        w = csv.DictWriter(fh, fieldnames=cols, delimiter="\t", lineterminator="\n",
+                           extrasaction="ignore")      # extra gene-table columns
         w.writeheader()
         for r in rows:
             w.writerow(r)

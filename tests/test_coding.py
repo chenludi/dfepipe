@@ -62,6 +62,16 @@ def test_read_genes_and_ratio_from_ul(tmp_path):
     assert float(ul[1]["uL_neutral"]) == pytest.approx(a[0])
 
 
+def test_extra_gene_table_columns_are_allowed(tmp_path):
+    p = genes_file(tmp_path, "S1\tG1\tchr1\t100\t200\tg1\t1500\n",
+                   head=HEAD + "\tgene_id\tcds_len")
+    rows, has_ul = coding.read_genes(str(p))
+    out = tmp_path / "o"
+    assert coding.main(["regions", "--genes", str(p), "--set", "S1",
+                        "--out-dir", str(out)]) == 0
+    assert (out / "genes.tsv").read_text().splitlines()[0] == HEAD
+
+
 def test_ratio_from_coding_ratio_without_ul(tmp_path):
     p = genes_file(tmp_path, "S1\tG1\tchr1\t100\t200\n", head=HEAD)
     rows, has_ul = coding.read_genes(str(p))
