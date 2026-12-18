@@ -8,9 +8,12 @@
 name: dfepipe
 channels: [conda-forge, bioconda]
 dependencies:
-  - python=3.12
-  - numpy
-  - scipy
+  # Pinned to hoffman2 dadi0116, the env dfepipe was validated on (its conda-meta, read 2026-12-17:
+  # python-3.12.1, numpy-1.26.4, scipy-1.11.4, nlopt-2.7.1). dadi 2.3.3 imports scipy.integrate.trapz,
+  # which scipy 1.14 removed: an unpinned scipy breaks `import dadi`.
+  - python=3.12.1
+  - numpy=1.26.4
+  - scipy=1.11.4
   - pandas
   - matplotlib
   - cython
@@ -22,4 +25,4 @@ dependencies:
   - hatchling
   - setuptools
   # dadi 2.3.3 runtime dependency (pyproject.toml); --no-index cannot fetch it
-  - nlopt
+  - nlopt=2.7.1

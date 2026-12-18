@@ -46,11 +46,13 @@ for pkg in "${vendor}"/dadi-*.tar.gz "${vendor}"/dadi_cli-*.tar.gz; do
   [[ -e "$pkg" ]] || { echo "missing vendored sdist: $pkg" >&2; exit 1; }
 done
 if ! "$prefix/bin/python" -c "import dadi, dadi_cli" >/dev/null 2>&1; then
-  "$prefix/bin/pip" install --no-index --no-build-isolation \
+  # --no-cache-dir: never reuse a wheel compiled against another numpy
+  "$prefix/bin/pip" install --no-index --no-build-isolation --no-cache-dir \
       "${vendor}"/dadi-*.tar.gz "${vendor}"/dadi_cli-*.tar.gz
 fi
 
-sp="$(ls -d "$prefix"/lib/python3.*/site-packages 2>/dev/null | head -1)"
+# Ask the env's python: `ls -d lib/python3.*` sorts conda's python3.1 link before python3.12.
+sp="$("$prefix/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])' 2>/dev/null || true)"
 [[ -n "$sp" && -d "$sp" ]] || { echo "no site-packages under $prefix" >&2; exit 1; }
 
 # Apply one patch, or confirm it is already applied. Anything else is fatal:
