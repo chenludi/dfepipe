@@ -41,10 +41,19 @@ def _import_dadi():
     return dadi
 
 
+def _pkg_version(dist, module):
+    """Installed version from package metadata: stock dadi 2.3.3 defines no __version__."""
+    from importlib import metadata
+    try:
+        return metadata.version(dist)
+    except metadata.PackageNotFoundError:
+        return getattr(module, "__version__", "unknown")
+
+
 def check_versions():
     import dadi
     import dadi_cli
-    return f"dadi {dadi.__version__}, dadi_cli {getattr(dadi_cli, '__version__', 'unknown')}"
+    return f"dadi {_pkg_version('dadi', dadi)}, dadi_cli {_pkg_version('dadi-cli', dadi_cli)}"
 
 
 def check_pdfs_registered():
