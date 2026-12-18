@@ -20,16 +20,22 @@ prefix="${1:-${HOME}/condaenv/dfepipe}"
 # with no conda at all - it is a single static binary needing no base install.
 if command -v conda >/dev/null 2>&1; then
   CREATE=(conda env create -p "$prefix" -f "${here}/environment.yml")
+  UPDATE=(conda env update -p "$prefix" -f "${here}/environment.yml")
 elif command -v micromamba >/dev/null 2>&1; then
   CREATE=(micromamba create -y -p "$prefix" -f "${here}/environment.yml")
+  UPDATE=(micromamba install -y -p "$prefix" -f "${here}/environment.yml")
 else
   echo "neither conda nor micromamba found on PATH" >&2
   echo "  (on a cluster: try 'module load conda' first)" >&2
   exit 1
 fi
 
+# An existing env is brought up to environment.yml (a no-op when it already matches), so a package
+# added to the yml reaches envs built before it - e.g. after an interrupted first build.
 if [[ ! -d "$prefix" ]]; then
   "${CREATE[@]}"
+else
+  "${UPDATE[@]}"
 fi
 
 # dadi and dadi-cli come from the vendored sdists, never from PyPI, so the exact

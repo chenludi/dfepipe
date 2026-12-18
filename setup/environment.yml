@@ -17,3 +17,9 @@ dependencies:
   - c-compiler
   - pytest
   - pip
+  # build backends, needed because setup.sh installs the sdists with --no-build-isolation:
+  # dadi-cli 0.9.5 builds with hatchling; dadi 2.3.3 with setuptools
+  - hatchling
+  - setuptools
+  # dadi 2.3.3 runtime dependency (pyproject.toml); --no-index cannot fetch it
+  - nlopt
